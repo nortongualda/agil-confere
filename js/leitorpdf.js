@@ -373,5 +373,41 @@
     return { abas: r.abas, segmentos: r.segmentos, paginas: 1, ocr: true, confianca: nConf ? Math.round(somaConf / nConf) : null, palavrasDuvidosas: baixas, tempo: Math.round(performance.now() - t0), avisos: op.aviso ? [op.aviso] : [] };
   }
 
-  window.ConfereLeitor = { lerPDF, lerImagem, _interno: { detectarReguas, estimarInclinacao, palavrasDoTexto, desenhar, pdfjs } };
+  // texto do PDF com a disposição da página (como "pdftotext -layout"): usado no extrato da DUIMP e no espelho da NF,
+  // que são PDFs com texto. Colunas separadas por 2 ou mais espaços; palavras da mesma frase por 1 espaço.
+  async function textoLayout(buf) {
+    const lib = await pdfjs();
+    const pdf = await lib.getDocument({ data: new Uint8Array(buf.slice ? buf.slice(0) : buf), isEvalSupported: false }).promise;
+    const saida = [];
+    let chars = 0;
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const page = await pdf.getPage(n);
+      const tc = await page.getTextContent();
+      const itens = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h: Math.abs(i.transform[3]) || i.height || 8 }));
+      chars += itens.reduce((s, i) => s + i.s.length, 0);
+      const larg = itens.filter(i => i.s.length >= 3 && i.w > 0).map(i => i.w / i.s.length).sort((a, b) => a - b);
+      const cw = larg.length ? larg[Math.floor(larg.length / 2)] : 5;
+      itens.sort((a, b) => b.y - a.y || a.x - b.x);
+      const linhas = [];
+      itens.forEach(i => { const l = linhas.find(l => Math.abs(l.y - i.y) <= Math.max(2, i.h * 0.35)); if (l) l.it.push(i); else linhas.push({ y: i.y, it: [i] }); });
+      linhas.sort((a, b) => b.y - a.y).forEach(l => {
+        l.it.sort((a, b) => a.x - b.x);
+        let s = '', fimX = null;
+        l.it.forEach(i => {
+          const col = Math.max(0, Math.round(i.x / cw));
+          const gap = fimX == null ? null : i.x - fimX;
+          if (fimX != null && gap > cw * 1.6) s = s.padEnd(Math.max(col, s.length + 2), ' ');
+          else if (fimX != null && gap > cw * 0.2 && !/\s$/.test(s) && !/^\s/.test(i.s)) s += ' ';
+          else if (fimX == null) s = s.padEnd(col, ' ');
+          s += i.s;
+          fimX = i.x + i.w;
+        });
+        saida.push(s.replace(/\s+$/, ''));
+      });
+      saida.push('');
+    }
+    return { texto: saida.join('\n'), paginas: pdf.numPages, caracteres: chars };
+  }
+
+  window.ConfereLeitor = { lerPDF, lerImagem, textoLayout, _interno: { detectarReguas, estimarInclinacao, palavrasDoTexto, desenhar, pdfjs } };
 })();

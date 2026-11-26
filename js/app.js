@@ -7,8 +7,8 @@
   const sb = window.supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'agil-confere-auth' } });
   window.AGIL_SB = sb;
   const SEM_CI = '(sem código interno)';
-  const FASES = { pre_alerta: 'Pré-alerta', pre_registro: 'Pré-registro' };
-  const TIPOS = { invoice_packing: 'Invoice + Packing List', invoice: 'Invoice', packing: 'Packing List', bl: 'Draft HBL', txt: 'TXT (TOTVS)', relatorio: 'Relatório de itens', diferimento: 'Planilha de diferimento de ICMS', ce: 'CE Mercante', outro: 'Outro' };
+  const FASES = { pre_alerta: 'Pré-alerta', pre_registro: 'Pré-registro', nf_entrada: 'NF de entrada' };
+  const TIPOS = { invoice_packing: 'Invoice + Packing List', invoice: 'Invoice', packing: 'Packing List', bl: 'Draft HBL', txt: 'TXT (TOTVS)', relatorio: 'Relatório de itens', diferimento: 'Planilha de diferimento de ICMS', ce: 'CE Mercante', outro: 'Outro', txt_nf: 'TXT da NF de entrada', txt_nf_corrigido: 'TXT da NF corrigido', duimp: 'Extrato da DUIMP', espelho_nf: 'Espelho da NF' };
   const SEV_NOME = { bloqueante: 'Bloqueante', alerta: 'Alerta', info: 'Informativo' };
   const DOCS_ACAO = ['Invoice', 'Packing List', 'HBL', 'CE Mercante', 'TXT', 'Relatório de itens', 'Catálogo de Produtos', 'Outro'];
   let EU = null, IMP = null, CAT = null, REGRAS_DB = null, ACESSO = [];
@@ -201,6 +201,7 @@
       if (h === 'painel') await vPainel();
       else if (h.startsWith('p-')) await vProcesso(h.slice(2, 38));
       else if (h.startsWith('a-')) await vAnalise(h.slice(2));
+      else if (h.startsWith('nf-')) await vNF(h.slice(3, 39));
       else if (h.startsWith('nova')) await vNova(h.includes('-') ? h.split('-').slice(1).join('-') : null);
       else if (h === 'ocorrencias') await vOcorrencias();
       else if (h === 'alertas') await vAlertas();
@@ -275,11 +276,15 @@
       <div class="row r2">${['pre_alerta', 'pre_registro'].map(fz => { const u = anals.find(a => a.fase === fz); return `<div class="card"><h2>${fz === 'pre_alerta' ? 'Fase 1 · Pré-alerta' : 'Fase 3 · Pré-registro'}</h2><p class="cs">${fz === 'pre_alerta' ? 'Invoice, packing list e BL.' : 'TXT do TOTVS, invoice e/ou packing list finais e validação do diferimento de ICMS.'}</p>
         ${u ? `<div class="sm">Última: <a href="#a-${u.id}">análise nº ${u.numero}</a> · ${dataHora(u.criado_em)} · ${esc(u.analista_nome)}</div><div style="margin:6px 0">${chipsResumo(u.resumo)} ${u.decisao ? (u.decisao === 'seguir' ? '<span class="badge sev-ok">Seguir</span>' : '<span class="badge sev-bloqueante">Não seguir</span>') : '<span class="badge">decisão pendente</span>'}</div>` : '<div class="sm mut" style="margin:6px 0">Ainda não analisada.</div>'}
         <div class="acts"><button class="bt${u ? '2' : ''}" data-rodar="${fz}">${u ? 'Rodar com novos documentos' : 'Rodar fase'}</button>${u ? `<button class="bt" data-rean="${fz}" title="Mesmos documentos da última análise, com o catálogo e as regras atuais">Reanalisar</button>` : ''}</div></div>`; }).join('')}</div>
+      ${(() => { const u = anals.find(a => a.fase === 'nf_entrada'); return `<div class="card"><h2>Fase 4 · NF de entrada (TXT para o TOTVS)</h2><p class="cs">Valida o TXT da nota de entrada gerado pelo nosso sistema no layout do TOTVS e confronta com a DUIMP, a invoice e o espelho da NF. Gera o TXT corrigido.</p>
+        ${u ? `<div class="sm">Última: <a href="#a-${u.id}">validação nº ${u.numero}</a> · ${dataHora(u.criado_em)} · ${esc(u.analista_nome)}</div><div style="margin:6px 0">${chipsResumo(u.resumo)}</div>` : '<div class="sm mut" style="margin:6px 0">TXT ainda não validado.</div>'}
+        <div class="acts"><button class="bt${u ? '2' : ''}" id="bNF">${u ? 'Validar outro TXT' : 'Validar TXT da NF'}</button></div></div>`; })()}
       <div class="card"><h2>Análises</h2><p class="cs">Cada análise guarda os documentos usados, o catálogo vigente na data e quem a realizou.</p>
-      ${anals.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nº</th><th>Fase</th><th>Data</th><th>Analista</th><th>Resultado</th><th>Decisão</th><th>PDF para o cliente</th></tr></thead><tbody>${anals.map(a => `<tr class="cl" data-a="${a.id}"><td><b>${a.numero}</b></td><td>${FASES[a.fase]}</td><td>${dataHora(a.criado_em)}</td><td>${esc(a.analista_nome)}</td><td>${chipsResumo(a.resumo)}</td><td>${a.decisao ? (a.decisao === 'seguir' ? '<span class="badge sev-ok">Seguir</span>' : '<span class="badge sev-bloqueante">Não seguir</span>') : '<span class="mut sm">pendente</span>'}</td><td style="white-space:nowrap"><button class="bt3" data-gpdf="${a.id}" title="Montar o PDF para o cliente">${a.pdf_path ? 'refazer' : 'gerar'}</button>${a.pdf_path ? ` <button class="bt3" data-pdf="${esc(a.pdf_path)}">baixar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhuma análise ainda.</div>'}</div>
+      ${anals.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nº</th><th>Fase</th><th>Data</th><th>Analista</th><th>Resultado</th><th>Decisão</th><th>PDF para o cliente</th></tr></thead><tbody>${anals.map(a => `<tr class="cl" data-a="${a.id}"><td><b>${a.numero}</b></td><td>${FASES[a.fase]}</td><td>${dataHora(a.criado_em)}</td><td>${esc(a.analista_nome)}</td><td>${chipsResumo(a.resumo)}</td><td>${a.decisao ? (a.decisao === 'seguir' ? '<span class="badge sev-ok">Seguir</span>' : '<span class="badge sev-bloqueante">Não seguir</span>') : '<span class="mut sm">pendente</span>'}</td><td style="white-space:nowrap">${a.fase === 'nf_entrada' ? '<span class="sm mut">interno</span>' : `<button class="bt3" data-gpdf="${a.id}" title="Montar o PDF para o cliente">${a.pdf_path ? 'refazer' : 'gerar'}</button>${a.pdf_path ? ` <button class="bt3" data-pdf="${esc(a.pdf_path)}">baixar</button>` : ''}`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhuma análise ainda.</div>'}</div>
       <div class="card"><h2>Documentos enviados</h2>${docs.length ? `<table class="tb"><thead><tr><th>Tipo</th><th>Arquivo</th><th>Enviado por</th><th>Data</th><th></th></tr></thead><tbody>${docs.map(d => `<tr><td>${esc(TIPOS[d.tipo] || d.tipo)}</td><td>${esc(d.arquivo_nome)}</td><td>${esc(nomeUsuario(d.enviado_por))}</td><td>${dataHora(d.enviado_em)}</td><td style="white-space:nowrap">${d.storage_path ? `<button class="bt3" data-doc="${esc(d.storage_path)}" data-nome="${esc(d.arquivo_nome)}">baixar</button>` : ''}${d.storage_path && /\.(pdf|jpe?g|png)$/i.test(d.arquivo_nome) && ['invoice', 'packing', 'invoice_packing', 'bl'].includes(d.tipo) ? ` <button class="bt3" data-reler="${d.id}" title="Lê de novo o arquivo já enviado, com o leitor atual">ler novamente</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhum documento.</div>'}</div>
       ${als.length ? `<div class="card"><h2>Histórico de alertas</h2><table class="tb"><thead><tr><th>Data</th><th>Código interno</th><th>Mudança</th><th>Status</th></tr></thead><tbody>${als.map(a => `<tr><td>${dataHora(a.criado_em)}</td><td class="mono">${esc(a.codigo_interno)}</td><td>${esc(ncmTexto(a.mensagem))}</td><td>${a.status === 'aberto' ? '<span class="badge sev-alerta">aberto</span>' : `<span class="badge sev-ok">resolvido</span><div class="sm mut">${esc(nomeUsuario(a.resolvido_por))} · ${esc(a.nota || '')}</div>`}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
     $('#bNova').onclick = () => { location.hash = 'nova-' + p.id; };
+    $('#bNF').onclick = () => { location.hash = 'nf-' + p.id; };
     const rean = async fases => {
       const m = modal({ titulo: 'Reanalisando', corpo: '<p class="sm" id="rePr">Preparando…</p>', botoes: [] });
       try {
@@ -842,11 +847,187 @@
       salvar(ctl.dataset.oc, { decisao: nova });
     });
   }
+  /* ---------------- Fase 4 · NF de entrada: validador do TXT para o TOTVS ---------------- */
+  const NF = () => C.txtnf;
+  async function vNF(procId) {
+    const [p] = await dados(sb.from('confere_processos').select('*').eq('id', procId));
+    if (!p) { view().innerHTML = '<div class="card empty">Processo não encontrado.</div>'; return; }
+    await carregarCatalogo();
+    // invoice já lida (e com a leitura confirmada) nas fases 1 ou 3: reaproveita sem custo
+    const invDocs = await dados(sb.from('confere_documentos').select('id,tipo,arquivo_nome,arquivo_hash,enviado_em,enviado_por,extraido').eq('processo_id', p.id).in('tipo', ['invoice', 'invoice_packing']).order('enviado_em', { ascending: false }).limit(5));
+    const invAnt = invDocs.find(d => d.extraido && d.extraido.invoice && d.extraido.invoice.itens && d.extraido.invoice.itens.length) || null;
+    const S = { txt: null, duimp: null, espelho: null, invoice: null, usarAnterior: !!invAnt };
+    const SL = [
+      ['txt', 'TXT da NF de entrada', 'Arquivo .txt gerado pelo nosso sistema para o TOTVS (ESPELHO NF). Obrigatório.', '.txt'],
+      ['duimp', 'Extrato da DUIMP', 'PDF do extrato baixado do Portal Único (com texto, não escaneado).', '.pdf'],
+      ['espelho', 'Espelho da NF', 'PDF do espelho de nota fiscal gerado pelo nosso sistema.', '.pdf'],
+      ['invoice', 'Invoice', 'PDF, imagem ou planilha. Se já foi lida neste processo, pode reaproveitar.', '.pdf,.xlsx,.xls,.xlsm,.jpg,.jpeg,.png']
+    ];
+    view().innerHTML = `<div class="top"><div><div class="eb">Fase 4 · NF de entrada</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
+      <div class="sub">Validação do TXT da nota de entrada no layout do TOTVS (TDN: EIC, Layout Nota Fiscal, retorno do despachante) e conferência contra a DUIMP, a invoice e o espelho da NF.</div></div>
+      <div class="acts"><button class="bt2" onclick="location.hash='p-${p.id}'">Voltar ao processo</button></div></div>
+      <div class="card"><h2>Documentos</h2><p class="cs">Arraste os arquivos para cada quadro ou use "Escolher arquivo". Só o TXT é obrigatório; quanto mais documentos, mais completa a conferência.</p><div class="drops" id="nfDrops"></div>
+      <div class="acts" style="margin-top:14px"><button class="bt" id="bNFval">Validar TXT</button><span class="sm mut" id="nfProg"></span></div></div>`;
+    const resumo = k => {
+      const x = S[k];
+      if (k === 'txt' && x.t) { const c = x.t.capa ? x.t.capa.v : {}; return `<b>Nota ${esc(c.nota)}</b> · processo ${esc(String(c.processo || '').trim())} · ${x.t.itens.length} item(ns) · fim de linha ${esc(x.t.fimLinha)}`; }
+      if (k === 'duimp' && x.d) return `<b>DUIMP ${esc(x.d.numero)}</b> versão ${esc(x.d.versao)} · registro ${esc(NF().dataBR(x.d.dataRegistro))} · ${x.d.itens.length} item(ns)`;
+      if (k === 'espelho' && x.e) return `<b>Espelho da nota ${esc(x.e.nota)}</b> · ${x.e.itens.length} item(ns) · total ${U.fmt(x.e.totais.totalNota, 2)}`;
+      if (k === 'invoice' && x.invoice) return resumoDoc('invoice', x);
+      return '';
+    };
+    const desenhar = () => {
+      $('#nfDrops').innerHTML = SL.map(([k, t, h, ac]) => {
+        const x = S[k];
+        let corpo = '';
+        if (x && x.erro) corpo = `<div class="file err">${esc(x.nome)}: ${esc(x.erro)}</div>`;
+        else if (x) corpo = `<div class="file">${esc(x.nome)}<br>${resumo(k)}${(x.avisos || []).map(a => `<div class="warn">${esc(a)}</div>`).join('')}${k === 'invoice' && leituraPendente(x) ? `<div class="warn">Leitura de PDF escaneado: confira a leitura antes de validar.</div><button class="bt3" data-nfrev="1">conferir leitura</button> ` : ''}<div><button class="bt3" data-nflimpa="${k}">remover</button></div></div>`;
+        else if (k === 'invoice' && invAnt) corpo = `<div class="file"><label><input type="checkbox" id="nfInvAnt" ${S.usarAnterior ? 'checked' : ''}> Reaproveitar <b>${esc(invAnt.arquivo_nome)}</b></label><div class="sm mut">${esc(invAnt.extraido.invoice.cab.numero || '')} · ${invAnt.extraido.invoice.itens.length} itens · enviada em ${dataHora(invAnt.enviado_em)} por ${esc(nomeUsuario(invAnt.enviado_por))}</div></div>`;
+        return `<div class="drop" data-nfslot="${k}"><h3>${esc(t)}</h3><div class="hint">${esc(h)}</div>${corpo}<div><label class="bt2" style="cursor:pointer">Escolher arquivo<input type="file" hidden data-nfin="${k}" accept="${ac}"></label></div></div>`;
+      }).join('');
+    };
+    const prog = t => { $('#nfProg').textContent = t || ''; };
+    const ler = async (k, f) => {
+      const buf = await f.arrayBuffer(), hash = await hashArquivo(buf), base = { file: f, buf, hash, nome: f.name };
+      if (k === 'txt') {
+        if (!/\.txt$/i.test(f.name)) return Object.assign(base, { erro: 'Envie o arquivo .txt.' });
+        const t = NF().lerTxtNF(U.decodificar(buf), f.name);
+        if (!t.capa && !t.itens.length) return Object.assign(base, { erro: 'Não reconheci este arquivo como o TXT da NF de entrada (registros 1 e 2).' });
+        return Object.assign(base, { t, tipo: 'txt_nf' });
+      }
+      if (k === 'duimp' || k === 'espelho') {
+        if (!/\.pdf$/i.test(f.name)) return Object.assign(base, { erro: 'Envie o PDF.' });
+        const L = await window.ConfereLeitor.textoLayout(buf);
+        if (L.caracteres < 50) return Object.assign(base, { erro: 'PDF sem texto (escaneado). Baixe o arquivo original no sistema, sem imprimir e escanear.' });
+        if (k === 'duimp') { const d = NF().lerDuimpTexto(L.texto); if (!d.numero) return Object.assign(base, { erro: 'Não reconheci este PDF como extrato da DUIMP.' }); return Object.assign(base, { d, avisos: d.avisos, tipo: 'duimp' }); }
+        const e = NF().lerEspelhoTexto(L.texto); if (!e.itens.length && e.nota == null) return Object.assign(base, { erro: 'Não reconheci este PDF como espelho de nota fiscal.' }); return Object.assign(base, { e, avisos: e.avisos, tipo: 'espelho_nf' });
+      }
+      const x = await lerArquivo(f, prog, 'invoice');
+      if (x.erro) return x;
+      if (!x.invoice) return Object.assign(x, { erro: 'Não encontrei a invoice neste arquivo.' });
+      return x;
+    };
+    const atribuir = async (k, f) => {
+      prog('Lendo ' + f.name + '…');
+      try { S[k] = await ler(k, f); } catch (e) { S[k] = { nome: f.name, erro: 'Falha ao ler: ' + erroMsg(e) }; }
+      prog('');
+      if (k === 'invoice' && S.invoice && !S.invoice.erro) S.usarAnterior = false;
+      desenhar();
+    };
+    const dr = $('#nfDrops');
+    dr.addEventListener('dragover', e => { e.preventDefault(); const d = e.target.closest('.drop'); $$('.drop').forEach(x => x.classList.toggle('on', x === d)); });
+    dr.addEventListener('drop', e => { e.preventDefault(); $$('.drop').forEach(x => x.classList.remove('on')); const d = e.target.closest('.drop'); const f = e.dataTransfer.files[0]; if (d && f) atribuir(d.dataset.nfslot, f); });
+    dr.addEventListener('change', e => { const i = e.target.closest('input[data-nfin]'); if (i && i.files.length) { atribuir(i.dataset.nfin, i.files[0]); i.value = ''; } if (e.target.id === 'nfInvAnt') S.usarAnterior = e.target.checked; });
+    dr.addEventListener('click', e => { const l = e.target.closest('[data-nflimpa]'); if (l) { S[l.dataset.nflimpa] = null; if (l.dataset.nflimpa === 'invoice') S.usarAnterior = !!invAnt; desenhar(); } if (e.target.closest('[data-nfrev]')) telaConferencia('invoice', S.invoice, desenhar); });
+    desenhar();
+    $('#bNFval').onclick = async () => {
+      const bt = $('#bNFval');
+      try {
+        bt.disabled = true;
+        if (!S.txt || S.txt.erro) throw new Error('Envie o TXT da NF de entrada.');
+        const capa = S.txt.t.capa;
+        if (capa && U.alnum(capa.v.processo) && U.alnum(p.ref_cliente) && U.alnum(capa.v.processo) !== U.alnum(p.ref_cliente)) throw new Error(`Este TXT é do processo ${String(capa.v.processo).trim()} e você está no processo IP ${p.ref_cliente}.`);
+        if (S.invoice && !S.invoice.erro && leituraPendente(S.invoice)) { telaConferencia('invoice', S.invoice, desenhar); throw new Error('Confira a leitura da invoice antes de validar.'); }
+        const invoice = S.invoice && !S.invoice.erro ? S.invoice.invoice : (S.usarAnterior && invAnt ? invAnt.extraido.invoice : null);
+        const ref = { duimp: S.duimp && !S.duimp.erro ? S.duimp.d : null, espelho: S.espelho && !S.espelho.erro ? S.espelho.e : null, invoice, catalogo: CAT || null };
+        prog('Conferindo…');
+        const resultado = NF().validarTxtNF(S.txt.t, ref);
+        resultado.duimp = ref.duimp; resultado.espelho = ref.espelho;
+        resultado.invoice = invoice ? { numero: invoice.cab.numero, moeda: invoice.cab.moeda, itens: invoice.itens.length } : null;
+        resultado.catalogo = CAT ? { arquivo: CAT.meta.arquivo, geradoEm: CAT.meta.geradoEm } : null;
+        resultado.correcoes = [];
+        const usados = [];
+        const novos = ['txt', 'duimp', 'espelho', 'invoice'].map(k => [k, S[k]]).filter(([, x]) => x && !x.erro && x.file);
+        let i = 0;
+        for (const [k, x] of novos) {
+          prog(`Enviando arquivos (${++i}/${novos.length})…`);
+          const caminho = `processos/${p.id}/${Date.now()}-${nomeSeguro(x.nome)}`;
+          const up = await sb.storage.from('confere').upload(caminho, x.file, { upsert: false, contentType: x.file.type || 'application/octet-stream' });
+          if (up.error) throw up.error;
+          const tipo = k === 'txt' ? 'txt_nf' : k === 'duimp' ? 'duimp' : k === 'espelho' ? 'espelho_nf' : x.tipo;
+          const extraido = k === 'invoice' ? { invoice: x.invoice || null, packing: x.packing || null, leitura: x.leitura ? Object.assign({}, x.leitura, { revisado: x.revisado || null }) : null } : k === 'duimp' ? { duimp: x.d } : k === 'espelho' ? { espelho: x.e } : { txt_nf: { nota: capa ? capa.v.nota : null, itens: S.txt.t.itens.length, fimLinha: S.txt.t.fimLinha } };
+          const [d] = await dados(sb.from('confere_documentos').insert({ processo_id: p.id, tipo, arquivo_nome: x.nome, arquivo_hash: x.hash, tamanho: x.file.size, storage_path: caminho, extraido }).select('id,tipo,arquivo_nome,arquivo_hash,storage_path'));
+          usados.push({ id: d.id, tipo: d.tipo, arquivo_nome: d.arquivo_nome, hash: d.arquivo_hash, storage_path: d.storage_path });
+        }
+        if (!S.invoice && S.usarAnterior && invAnt) usados.push({ id: invAnt.id, tipo: invAnt.tipo, arquivo_nome: invAnt.arquivo_nome, hash: invAnt.arquivo_hash, reaproveitado: true });
+        prog('Gravando…');
+        const rs = resultado.resumo;
+        const [an] = await dados(sb.from('confere_analises').insert({ processo_id: p.id, fase: 'nf_entrada', catalogo_versao_id: CAT ? CAT.meta.versaoId : null, documentos: usados, resultado, resumo: Object.assign({ bloqueantes: rs.erros, alertas: rs.alertas, infos: rs.infos }, rs) }).select('id'));
+        await dados(sb.from('confere_processos').update({ atualizado_em: new Date().toISOString() }).eq('id', p.id));
+        prog('');
+        location.hash = 'a-' + an.id + '-nova';
+      } catch (e) { prog(''); toast(erroMsg(e), true); }
+      finally { bt.disabled = false; }
+    };
+  }
+
+  const GRUPOS_NF = [['layout', 'Layout do TOTVS', 'Estrutura do arquivo: posições, casas decimais, campos fixos e obrigatórios. Erro aqui faz o TOTVS rejeitar o registro ou ler o valor errado.'], ['contas', 'Contas do TXT', 'Capa igual à soma dos itens e contas de cada item (II, IPI, PIS, COFINS, base e valor do ICMS).'], ['duimp', 'TXT x DUIMP', 'Número e data da DUIMP, itens, NCM, quantidade, peso, valor unitário e totais do registro.'], ['invoice', 'TXT x Invoice', 'Itens, quantidades, valores unitários, número da invoice e totais.'], ['espelho', 'Espelho da NF x TXT', 'O espelho tem de mostrar o mesmo que o TXT leva ao TOTVS. Divergência aqui pede correção no espelho.']];
+  async function vAnaliseNF(a, nova) {
+    const [p] = await dados(sb.from('confere_processos').select('*').eq('id', a.processo_id));
+    const r = a.resultado || {}, rs = r.resumo || {}, A = r.achados || [];
+    const docTxt = (a.documentos || []).find(d => d.tipo === 'txt_nf');
+    const docsTxt = (a.documentos || []).map(d => `${TIPOS[d.tipo] || d.tipo}: ${d.arquivo_nome}${d.reaproveitado ? ' (reaproveitada)' : ''}`).join(' · ');
+    const SEVN = { erro: ['bloqueante', 'Erro'], alerta: ['alerta', 'Alerta'], info: ['info', 'Info'] };
+    const linhaA = x => `<tr><td>${`<span class="badge sev-${SEVN[x.sev][0]}">${SEVN[x.sev][1]}</span>`}</td><td class="mono sm">${esc(x.item || '')}</td><td>${esc(x.campo)}</td><td class="sm">${esc(x.msg)}</td><td class="mono sm">${esc(x.encontrado == null ? '' : x.encontrado)}</td><td class="mono sm">${esc(x.esperado == null ? '' : x.esperado)}</td><td style="text-align:center">${x.corr ? `<input type="checkbox" class="ckbox" data-corr="${x.id}" ${x.marcada || x.fixa ? 'checked' : ''} ${x.fixa ? 'disabled title="Sempre aplicada: o arquivo é remontado no layout"' : ''}>` : ''}</td></tr>`;
+    const D = r.duimp, E = r.espelho, T = r.totais || {};
+    const quadro = T.va == null ? '' : (() => {
+      const lin = [['Valor aduaneiro (CIF)', T.va, D && D.cif, E && E.adicionais && E.adicionais.cif], ['II', T.ii, null, E && E.adicionais && E.adicionais.ii], ['IPI', T.vIPI, null, E && E.totais.ipi], ['PIS', T.vPIS, null, E && E.adicionais && E.adicionais.pis], ['COFINS', T.vCOF, null, E && E.adicionais && E.adicionais.cofins], ['Despesas (Siscomex + AFRMM)', T.despesas, D && D.siscomex != null ? U.arred((D.siscomex || 0) + (D.afrmm || 0), 2) : null, E && E.totais.despesas], ['Frete', T.frete, D && D.frete, E && E.totais.frete], ['Seguro', T.seguro, D && D.seguro, E && E.totais.seguro], ['Base do ICMS', T.baseICMS, null, E && E.totais.baseICMS], ['ICMS', T.icms, D && D.icmsExon != null ? U.arred((D.icmsExon || 0) + (D.icms || 0), 2) : null, E && E.totais.icms], ['Total dos produtos', T.vMerc, null, E && E.totais.totProdutos], ['Total da nota', T.totalNota, null, E && E.totais.totalNota], ['Peso líquido (kg)', T.pesoLiq, D && D.pesoLiq, E && E.pesoLiq]];
+      const cel = (v, base, casas, branco) => v == null ? (branco && base != null && Math.abs(base) > 0.011 ? '<td class="mono" style="text-align:right;color:var(--err);font-weight:700">em branco</td>' : '<td class="mut">—</td>') : `<td class="mono" style="text-align:right;${base != null && Math.abs(v - base) > 0.011 ? 'color:var(--err);font-weight:700' : ''}">${U.fmt(v, casas)}</td>`;
+      return `<div class="card"><h2>Totais confrontados</h2><p class="cs">Valores em R$ (peso em kg). Em vermelho, o que difere do TXT.</p><div class="tbw"><table class="tb"><thead><tr><th>Campo</th><th style="text-align:right">TXT</th><th style="text-align:right">DUIMP</th><th style="text-align:right">Espelho NF</th></tr></thead><tbody>${lin.map(([n, t, d, e]) => { const c = /Peso/.test(n) ? 4 : 2; return `<tr><td>${esc(n)}</td>${cel(t, null, c)}${cel(d, t, c)}${cel(e, t, c, !!E && /^(Frete|Seguro)$/.test(n))}</tr>`; }).join('')}</tbody></table></div></div>`;
+    })();
+    const itensTb = (r.itens || []).length ? `<div class="card"><h2>Itens do TXT</h2><div class="tbw"><table class="tb"><thead><tr><th>#</th><th>Código</th><th>NCM</th><th style="text-align:right">Quantidade</th><th style="text-align:right">Unit. moeda</th><th style="text-align:right">Valor aduaneiro</th><th style="text-align:right">II</th><th style="text-align:right">IPI</th><th style="text-align:right">PIS</th><th style="text-align:right">COFINS</th><th style="text-align:right">ICMS</th><th style="text-align:right">Peso líq.</th><th style="text-align:right">Dif. ICMS</th></tr></thead><tbody>${r.itens.map(i => `<tr><td>${i.ordem}</td><td class="mono">${esc(i.codigo)}</td><td class="mono">${esc(U.fmtNcm(i.ncm))}</td><td class="mono" style="text-align:right">${U.fmtAuto(i.qtd, 4)}</td><td class="mono" style="text-align:right">${i.precoMoeda == null ? '—' : U.fmt(i.precoMoeda, 7)}</td>${['va', 'ii', 'vIPI', 'vPIS', 'vCOF', 'icms'].map(k => `<td class="mono" style="text-align:right">${U.fmt(i[k], 2)}</td>`).join('')}<td class="mono" style="text-align:right">${U.fmt(i.pesoLiq, 4)}</td><td class="mono" style="text-align:right">${i.pctDiferimento == null ? '—' : U.fmt(i.pctDiferimento, 0) + '%'}</td></tr>`).join('')}</tbody></table></div></div>` : '';
+    const hist = (r.correcoes || []).length ? `<div class="card"><h2>TXT corrigidos gerados</h2><table class="tb"><thead><tr><th>Data</th><th>Por</th><th>Arquivo</th><th>Correções</th><th>Conferência do arquivo novo</th><th></th></tr></thead><tbody>${r.correcoes.map(c => `<tr><td>${dataHora(c.em)}</td><td>${esc(nomeUsuario(c.por))}</td><td>${esc(c.arquivo)}</td><td>${c.aplicadas.length}</td><td>${c.conferencia.erros ? `<span class="badge sev-bloqueante">${c.conferencia.erros} erro(s)</span>` : '<span class="badge sev-ok">layout e contas ok</span>'}</td><td>${c.storage_path ? `<button class="bt3" data-doc="${esc(c.storage_path)}" data-nome="${esc(c.arquivo)}">baixar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '';
+    const nCorr = A.filter(x => x.corr).length;
+    const banner = rs.txtErros ? `<div class="banner al"><div><div class="t">O TXT tem ${rs.txtErros} erro(s): do jeito que está, o TOTVS rejeita ou lê valores errados</div><div class="d">Marque as correções e use "Gerar TXT corrigido". O arquivo novo é remontado no layout e conferido de novo antes do download.</div></div></div>` : `<div class="banner" style="border-color:var(--ok)"><div><div class="t">TXT no layout do TOTVS e com as contas fechando</div><div class="d">${rs.alertas ? `Há ${rs.alertas} alerta(s) para conferir abaixo.` : 'Nenhuma divergência com os documentos enviados.'}</div></div></div>`;
+    const bannerEsp = rs.espelho ? `<div class="banner al"><div><div class="t">O espelho da NF tem ${rs.espelho} divergência(s) com o TXT</div><div class="d">O TXT é o que vai para o TOTVS; o espelho precisa mostrar os mesmos valores. Corrigir o espelho antes de enviar ao cliente.</div></div></div>` : '';
+    view().innerHTML = `<div class="top"><div><div class="eb">Validação nº ${a.numero} · NF de entrada</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
+      <div class="sub">${dataHora(a.criado_em)} · por <b>${esc(a.analista_nome)}</b> · nota ${esc(rs.nota)} · ${rs.itens} item(ns) · validador ${esc(r.versao || '')}<br>${esc(docsTxt)}<br><span class="sm mut">Layout: ${esc(r.layout || '')}</span></div></div>
+      <div class="acts">${docTxt ? `<button class="bt" id="bNFcorr">Gerar TXT corrigido${nCorr ? ` (${nCorr})` : ''}</button>` : ''}<button class="bt2" id="bNFtxt">Copiar texto</button><button class="bt2" onclick="location.hash='p-${p.id}'">Abrir processo</button><button class="bt2" onclick="location.hash='nf-${p.id}'">Validar outro TXT</button></div></div>
+      ${banner}${bannerEsp}
+      ${GRUPOS_NF.map(([g, t, d]) => { const l = A.filter(x => x.grupo === g); const fonte = { duimp: D, espelho: E, invoice: r.invoice }[g]; if (!l.length && g !== 'layout' && g !== 'contas' && !fonte) return `<div class="card"><h2>${esc(t)}</h2><p class="cs mut">Documento não enviado nesta validação.</p></div>`; return `<div class="card"><h2>${esc(t)} ${l.length ? chipsResumo({ bloqueantes: l.filter(x => x.sev === 'erro').length, alertas: l.filter(x => x.sev === 'alerta').length, infos: l.filter(x => x.sev === 'info').length }) : '<span class="badge sev-ok">ok</span>'}</h2><p class="cs">${esc(d)}</p>${l.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nível</th><th>Item</th><th>Campo</th><th>O que foi encontrado</th><th>No TXT / doc.</th><th>Esperado</th><th>Corrigir no TXT</th></tr></thead><tbody>${l.map(linhaA).join('')}</tbody></table></div>` : ''}</div>`; }).join('')}
+      ${quadro}${itensTb}${hist}`;
+    view().onclick = e => { const b = e.target.closest('[data-doc]'); if (b) baixarArquivo(b.dataset.doc, b.dataset.nome); };
+    const texto = () => {
+      const L = [`Validação do TXT da NF de entrada · IP ${p.ref_cliente}${p.ref_agil ? ' · ' + p.ref_agil : ''} · nota ${rs.nota}`, ''];
+      GRUPOS_NF.forEach(([g, t]) => { const l = A.filter(x => x.grupo === g && x.sev !== 'info'); if (l.length) { L.push(t + ':'); l.forEach(x => L.push('- ' + x.msg)); L.push(''); } });
+      if (L.length === 2) L.push('Sem divergências.');
+      return L.join('\n');
+    };
+    $('#bNFtxt').onclick = () => copiar(texto());
+    const bC = $('#bNFcorr');
+    if (bC) bC.onclick = async () => {
+      const ids = [...new Set([...$$('[data-corr]').filter(i => i.checked).map(i => i.dataset.corr)])];
+      const m = modal({ titulo: 'Gerando o TXT corrigido', corpo: '<p class="sm" id="nfcP">Baixando o TXT original…</p>', botoes: [] });
+      try {
+        const { data, error } = await sb.storage.from('confere').download(docTxt.storage_path);
+        if (error) throw error;
+        const orig = NF().lerTxtNF(U.decodificar(await data.arrayBuffer()), docTxt.arquivo_nome);
+        const k = NF().corrigirTxtNF(orig, A, ids);
+        const nome = NF().nomeCorrigido(docTxt.arquivo_nome);
+        const blob = new Blob([k.texto], { type: 'text/plain' });
+        $('#nfcP', m.el).textContent = 'Guardando o arquivo no processo…';
+        const caminho = `processos/${p.id}/${Date.now()}-${nomeSeguro(nome)}`;
+        const up = await sb.storage.from('confere').upload(caminho, blob, { upsert: false, contentType: 'text/plain' });
+        if (up.error) throw up.error;
+        await dados(sb.from('confere_documentos').insert({ processo_id: p.id, tipo: 'txt_nf_corrigido', arquivo_nome: nome, arquivo_hash: await hashArquivo(await blob.arrayBuffer()), tamanho: blob.size, storage_path: caminho, extraido: { txt_nf: { origem: docTxt.arquivo_nome, analise: a.id, correcoes: k.aplicadas.length } } }));
+        const reg = { em: new Date().toISOString(), por: EU.email, arquivo: nome, storage_path: caminho, aplicadas: k.aplicadas, conferencia: k.conferencia.resumo };
+        r.correcoes = (r.correcoes || []).concat([reg]);
+        await dados(sb.from('confere_analises').update({ resultado: r }).eq('id', a.id));
+        m.fechar();
+        baixar(blob, nome);
+        const rest = k.conferencia.achados.filter(x => x.sev !== 'info');
+        modal({ titulo: 'TXT corrigido gerado', largo: true, corpo: `<p><b>${esc(nome)}</b> baixado e guardado no processo.</p><p class="sm">${k.aplicadas.length} correção(ões) aplicada(s). Conferência do arquivo novo (layout e contas): ${rest.length ? `<b style="color:var(--err)">${rest.length} ponto(s) ainda abertos</b>` : '<b style="color:var(--ok)">sem erros</b>'}.</p>${k.aplicadas.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Item</th><th>Campo</th><th>De</th><th>Para</th></tr></thead><tbody>${k.aplicadas.map(c => `<tr><td class="mono sm">${esc(c.item || 'capa')}</td><td>${esc(c.campo)}</td><td class="mono sm">${esc(c.de)}</td><td class="mono sm">${esc(c.para)}</td></tr>`).join('')}</tbody></table></div>` : ''}${rest.length ? `<ul class="sm">${rest.map(x => `<li>${esc(x.msg)}</li>`).join('')}</ul>` : ''}<p class="sm mut">Pontos que dependem de decisão (ex.: ICMS diferente da DUIMP) e as divergências do espelho não são alterados automaticamente.</p>`, botoes: [{ txt: 'Fechar', acao: () => { vAnaliseNF(a, false); } }] });
+      } catch (e) { m.fechar(); toast('Não foi possível gerar o TXT corrigido: ' + erroMsg(e), true); }
+    };
+    if (nova) toast(rs.txtErros ? `Validação concluída: ${rs.txtErros} erro(s) no TXT.` : 'Validação concluída.');
+  }
+
   async function vAnalise(arg) {
     const nova = arg.endsWith('-nova'), abrirPdf = arg.endsWith('-pdf');
     const id = arg.replace(/-(nova|pdf)$/, '');
     const [a] = await dados(sb.from('confere_analises').select('*').eq('id', id));
     if (!a) { view().innerHTML = '<div class="card empty">Análise não encontrada.</div>'; return; }
+    if (a.fase === 'nf_entrada') return vAnaliseNF(a, nova);
     const [[p], ocs] = await Promise.all([dados(sb.from('confere_processos').select('*').eq('id', a.processo_id)), todos(() => sb.from('confere_ocorrencias').select('*').eq('analise_id', id).order('criado_em'))]);
     const r = a.resultado || {}, rs = a.resumo || {};
     const docsTxt = (a.documentos || []).map(d => `${TIPOS[d.tipo] || d.tipo}: ${d.arquivo_nome}${d.reaproveitado ? ' (reaproveitado)' : ''}`).join(' · ');

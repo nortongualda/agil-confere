@@ -154,6 +154,14 @@ mark.c{background:#d7ecfd;padding:0 2px;border-radius:3px}
 .kv dt{color:var(--mut);font-weight:600}.kv dd{margin:0;color:var(--navy);font-weight:600;word-break:break-word}
 .hide{display:none!important}
 @media (max-width:1100px){.drops{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}.oc .ctl{grid-template-columns:1fr 1fr}.pdfed{grid-template-columns:1fr}}
+.voltar{border:0;background:none;color:var(--blue);font-weight:700;font-size:13px;padding:0;margin:0 0 10px;cursor:pointer}.voltar:hover{text-decoration:underline}
+.fases{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+.fz{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;cursor:pointer;border-top:4px solid var(--line)}
+.fz:hover{border-color:var(--sky)}.fz.on{border-color:var(--orange);border-top-color:var(--orange);box-shadow:0 4px 14px rgba(242,140,40,.15)}
+.fz .fzn{font-size:10.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--orange)}.fz b{font-size:14px;color:var(--navy)}.fz .fzs{min-height:22px}
+.ultima{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fafbfc}
+details.card summary{cursor:pointer;list-style-position:inside}
+@media (max-width:900px){.fases{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
@@ -176,18 +184,18 @@ mark.c{background:#d7ecfd;padding:0 2px;border-radius:3px}
 </nav>
 <main class="main"><div class="wrap" id="view"><div class="empty">Carregando…</div></div></main>
 
-<script src="js/vendor/supabase.js?v=20261126b"></script>
-<script src="js/vendor/xlsx.full.min.js?v=20261126b"></script>
-<script src="js/vendor/jspdf.umd.min.js?v=20261126b"></script>
-<script src="js/vendor/jspdf.plugin.autotable.min.js?v=20261126b"></script>
-<script src="js/config.js?v=20261126b"></script>
-<script src="js/nucleo/base.js?v=20261126b"></script>
-<script src="js/nucleo/pdfgrade.js?v=20261126b"></script>
-<script src="js/nucleo/regras.js?v=20261126b"></script>
-<script src="js/nucleo/txtnf.js?v=20261126b"></script>
-<script src="js/leitoria.js?v=20261126b"></script>
-<script src="js/leitorpdf.js?v=20261126b"></script>
-<script src="js/pdf.js?v=20261126b"></script>
-<script src="js/app.js?v=20261126b"></script>
+<script src="js/vendor/supabase.js?v=20261126c"></script>
+<script src="js/vendor/xlsx.full.min.js?v=20261126c"></script>
+<script src="js/vendor/jspdf.umd.min.js?v=20261126c"></script>
+<script src="js/vendor/jspdf.plugin.autotable.min.js?v=20261126c"></script>
+<script src="js/config.js?v=20261126c"></script>
+<script src="js/nucleo/base.js?v=20261126c"></script>
+<script src="js/nucleo/pdfgrade.js?v=20261126c"></script>
+<script src="js/nucleo/regras.js?v=20261126c"></script>
+<script src="js/nucleo/txtnf.js?v=20261126c"></script>
+<script src="js/leitoria.js?v=20261126c"></script>
+<script src="js/leitorpdf.js?v=20261126c"></script>
+<script src="js/pdf.js?v=20261126c"></script>
+<script src="js/app.js?v=20261126c"></script>
 </body>
 </html>

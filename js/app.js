@@ -201,14 +201,38 @@
   const refProc = p => p ? `IP ${p.ref_cliente}${p.ref_agil ? ' · ' + p.ref_agil : ''}` : '—';
 
   /* ---------------- rotas ---------------- */
+  // pilha de telas visitadas: o botão Voltar volta para a tela anterior (sem passar de novo por formulário de envio)
+  const PILHA = [];
+  const ehFormulario = h => /^(nova|nf-)/.test(h);
+  function empilhar(h) {
+    const base = h.replace(/-(nova|pdf)$/, '');
+    if (PILHA.length >= 2 && PILHA[PILHA.length - 2] === base) { PILHA.pop(); return; }
+    if (PILHA[PILHA.length - 1] !== base) PILHA.push(base);
+    if (PILHA.length > 60) PILHA.shift();
+  }
+  function voltar(reserva) {
+    const atual = PILHA[PILHA.length - 1] || '';
+    for (let k = PILHA.length - 2; k >= 0; k--) {
+      const h = PILHA[k];
+      if (h === atual || (ehFormulario(h) && !ehFormulario(atual))) continue;
+      PILHA.splice(k + 1);
+      location.hash = h;
+      return;
+    }
+    PILHA.length = 0;
+    location.hash = reserva || 'painel';
+  }
+  const voltarBtn = reserva => `<button class="voltar" data-voltar="${esc(reserva || 'painel')}">← Voltar</button>`;
+  document.addEventListener('click', e => { const b = e.target.closest('[data-voltar]'); if (b) { e.preventDefault(); voltar(b.dataset.voltar); } });
   async function rota() {
     const h = decodeURIComponent(location.hash.replace(/^#/, '')) || 'painel';
+    empilhar(h);
     $$('#menu button[data-v]').forEach(b => b.classList.toggle('on', h === b.dataset.v || (h.startsWith('nova') && b.dataset.v === 'nova')));
     view().innerHTML = '<div class="empty">Carregando…</div>';
     view().onclick = null; view().onchange = null;
     try {
       if (h === 'painel') await vPainel();
-      else if (h.startsWith('p-')) await vProcesso(h.slice(2, 38));
+      else if (h.startsWith('p-')) await vProcesso(h.slice(2, 38), (/~([a-z_]+)/.exec(h) || [])[1]);
       else if (h.startsWith('a-')) await vAnalise(h.slice(2));
       else if (h.startsWith('nf-')) await vNF(h.slice(3, 39));
       else if (h.startsWith('nova')) await vNova(h.includes('-') ? h.split('-').slice(1).join('-') : null);
@@ -267,43 +291,60 @@
   }
 
   /* ---------------- processo ---------------- */
-  async function vProcesso(id) {
+  async function vProcesso(id, faseQ) {
     const [p] = await dados(sb.from('confere_processos').select('*').eq('id', id));
     if (!p) { view().innerHTML = '<div class="card empty">Processo não encontrado.</div>'; return; }
     const [anals, docs, als, ocs] = await Promise.all([
-      dados(sb.from('confere_analises').select('id,numero,fase,resumo,decisao,decisao_nota,analista_nome,criado_em,pdf_path,pdf_emitido_em').eq('processo_id', id).order('criado_em', { ascending: false })),
-      dados(sb.from('confere_documentos').select('id,tipo,arquivo_nome,storage_path,enviado_por,enviado_em,tamanho').eq('processo_id', id).order('enviado_em', { ascending: false })),
+      dados(sb.from('confere_analises').select('id,numero,fase,resumo,decisao,decisao_nota,analista_nome,criado_em,pdf_path,pdf_emitido_em,documentos').eq('processo_id', id).order('criado_em', { ascending: false })),
+      dados(sb.from('confere_documentos').select('id,tipo,arquivo_nome,storage_path,enviado_por,enviado_em,tamanho,extraido').eq('processo_id', id).order('enviado_em', { ascending: false })),
       dados(sb.from('confere_alertas').select('*').eq('processo_id', id).order('criado_em', { ascending: false })),
       dados(sb.from('confere_ocorrencias').select('severidade').eq('processo_id', id).eq('status', 'aberta'))
     ]);
     const ult3 = anals.find(a => a.fase === 'pre_registro');
     const pronto = ult3 && ult3.decisao === 'seguir' && !ocs.some(o => o.severidade === 'bloqueante');
-    view().innerHTML = `<div class="top"><div><div class="eb">Processo</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
+    const ORDEM = ['pre_alerta', 'invoice_catalogo', 'pre_registro', 'nf_entrada'];
+    const DESC = { pre_alerta: 'Invoice, packing list e BL recebidos do cliente.', invoice_catalogo: 'Invoice contra o Catálogo de Produtos: NCM, descrição e fabricante de cada item.', pre_registro: 'TXT do TOTVS, invoice e/ou packing list finais e planilha de validação do diferimento de ICMS.', nf_entrada: 'TXT da NF de entrada gerado pelo nosso sistema, contra a DUIMP, a invoice e o espelho da NF. Gera o TXT corrigido.' };
+    const porFase = Object.fromEntries(ORDEM.map(fz => [fz, anals.filter(a => a.fase === fz)]));
+    let fase = ORDEM.includes(faseQ) ? faseQ : (anals[0] ? anals[0].fase : 'pre_alerta');
+    const decisaoTxt = a => a.fase === 'nf_entrada' ? '<span class="sm mut">interno</span>' : a.decisao ? (a.decisao === 'seguir' ? '<span class="badge sev-ok">Seguir</span>' : '<span class="badge sev-bloqueante">Não seguir</span>') : '<span class="sm mut">pendente</span>';
+    const docsDaFase = fz => {
+      const ids = new Map();
+      porFase[fz].forEach(a => (a.documentos || []).forEach(d => { if (!ids.has(d.id)) ids.set(d.id, []); ids.get(d.id).push(a.numero); }));
+      const l = docs.filter(d => ids.has(d.id)).map(d => Object.assign({ usadoEm: ids.get(d.id) }, d));
+      if (fz === 'nf_entrada') { const an = new Set(porFase[fz].map(a => a.id)); docs.filter(d => d.tipo === 'txt_nf_corrigido' && d.extraido && d.extraido.txt_nf && an.has(d.extraido.txt_nf.analise)).forEach(d => l.push(Object.assign({ usadoEm: [], gerado: true }, d))); }
+      return l.sort((a, b) => String(b.enviado_em).localeCompare(String(a.enviado_em)));
+    };
+    const linhaDoc = d => `<tr><td>${esc(TIPOS[d.tipo] || d.tipo)}</td><td>${esc(d.arquivo_nome)}</td><td>${esc(nomeUsuario(d.enviado_por))}</td><td>${dataHora(d.enviado_em)}</td>${d.usadoEm ? `<td class="sm">${d.gerado ? 'gerado pelo validador' : d.usadoEm.length ? 'análise' + (d.usadoEm.length > 1 ? 's' : '') + ' nº ' + d.usadoEm.sort((a, b) => a - b).join(', ') : ''}</td>` : ''}<td style="white-space:nowrap">${d.storage_path ? `<button class="bt3" data-doc="${esc(d.storage_path)}" data-nome="${esc(d.arquivo_nome)}">baixar</button>` : ''}${d.storage_path && /\.(pdf|jpe?g|png)$/i.test(d.arquivo_nome) && ['invoice', 'packing', 'invoice_packing', 'bl'].includes(d.tipo) ? ` <button class="bt3" data-reler="${d.id}" title="Lê de novo o arquivo já enviado, com o leitor atual">ler novamente</button>` : ''}</td></tr>`;
+    const painel = fz => {
+      const l = porFase[fz], u = l[0], dl = docsDaFase(fz), nf = fz === 'nf_entrada';
+      const novos = nf ? `<button class="bt${u ? '2' : ''}" data-novos="${fz}">${u ? 'Rodar com novos documentos' : 'Validar TXT da NF'}</button>` : `<button class="bt${u ? '2' : ''}" data-novos="${fz}">${u ? 'Rodar com novos documentos' : 'Rodar fase'}</button>`;
+      return `<div class="card"><h2>${FASE_TITULO[fz]}</h2><p class="cs">${DESC[fz]}</p>
+        ${u ? `<div class="ultima"><div><div class="sm mut">Última ${nf ? 'validação' : 'análise'}</div><div><a href="#a-${u.id}"><b>nº ${u.numero}</b></a> · ${dataHora(u.criado_em)} · ${esc(u.analista_nome)}</div><div style="margin-top:6px">${chipsResumo(u.resumo)} ${decisaoTxt(u)}</div></div><div class="acts"><button class="bt2" data-abrir="${u.id}">Abrir ${nf ? 'validação' : 'análise'}</button></div></div>` : `<div class="sm mut" style="margin:6px 0 12px">${nf ? 'TXT ainda não validado.' : 'Fase ainda não analisada.'}</div>`}
+        <div class="acts" style="margin-top:12px">${u ? `<button class="bt" data-rean="${fz}" title="Usa os documentos da última ${nf ? 'validação' : 'análise'}, com o catálogo e as regras de hoje">Rodar de novo com os mesmos documentos</button>` : ''}${novos}</div>
+        ${u ? `<p class="sm mut" style="margin-top:8px">Em "Rodar com novos documentos" você decide, quadro a quadro, se reaproveita o documento anterior ou envia outro.</p>` : ''}</div>
+        <div class="card"><h2>Documentos desta fase</h2>${dl.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Tipo</th><th>Arquivo</th><th>Enviado por</th><th>Data</th><th>Usado em</th><th></th></tr></thead><tbody>${dl.map(linhaDoc).join('')}</tbody></table></div>` : '<div class="empty">Nenhum documento nesta fase.</div>'}</div>
+        <div class="card"><h2>Histórico de ${nf ? 'validações' : 'análises'} desta fase</h2>${l.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nº</th><th>Data</th><th>Analista</th><th>Resultado</th><th>Decisão</th><th>${nf ? '' : 'PDF para o cliente'}</th></tr></thead><tbody>${l.map(a => `<tr class="cl" data-a="${a.id}"><td><b>${a.numero}</b></td><td>${dataHora(a.criado_em)}</td><td>${esc(a.analista_nome)}</td><td>${chipsResumo(a.resumo)}</td><td>${decisaoTxt(a)}</td><td style="white-space:nowrap">${nf ? '' : `<button class="bt3" data-gpdf="${a.id}" title="Montar o PDF para o cliente">${a.pdf_path ? 'refazer' : 'gerar'}</button>${a.pdf_path ? ` <button class="bt3" data-pdf="${esc(a.pdf_path)}">baixar</button>` : ''}`}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">Nenhuma ${nf ? 'validação' : 'análise'} nesta fase.</div>`}</div>`;
+    };
+    const abas = () => ORDEM.map((fz, n) => { const u = porFase[fz][0]; return `<button class="fz${fz === fase ? ' on' : ''}" data-fase="${fz}"><span class="fzn">Fase ${n + 1}</span><b>${FASES[fz]}</b><span class="fzs">${u ? chipsResumo(u.resumo) : '<span class="sm mut">não analisada</span>'}</span><span class="sm mut">${porFase[fz].length ? porFase[fz].length + (fz === 'nf_entrada' ? ' validação(ões)' : ' análise(s)') : ''}</span></button>`; }).join('');
+    view().innerHTML = `${voltarBtn('painel')}<div class="top"><div><div class="eb">Processo</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
       <div class="sub">${esc(p.invoice ? 'Invoice ' + p.invoice : 'Invoice ainda não lida')} · ${esc(p.exportador || IMP.nome)} · <span class="badge st-${p.status}">${p.status === 'aberto' ? 'Em aberto' : p.status === 'registrado' ? 'Registrado' + (p.duimp ? ' · ' + p.duimp : '') : 'Cancelado'}</span> ${pronto ? '<span class="badge sev-ok">Pronto para registro</span>' : ''}</div></div>
-      <div class="acts"><button class="bt" id="bNova">+ Nova análise</button><button class="bt2" id="bEdit">Editar referências</button>${anals.some(a => a.fase === 'pre_alerta') && anals.some(a => a.fase === 'pre_registro') ? '<button class="bt2" id="bReTodas">Reanalisar as duas fases</button>' : ''}${EU.papel === 'master' ? '<button class="bt2" id="bExcl" style="color:var(--err)">Excluir processo</button>' : ''}${p.status === 'aberto' ? '<button class="bt2" id="bReg">Marcar como registrado</button>' : '<button class="bt2" id="bReab">Reabrir</button>'}</div></div>
+      <div class="acts"><button class="bt2" id="bEdit">Editar referências</button>${p.status === 'aberto' ? '<button class="bt2" id="bReg">Marcar como registrado</button>' : '<button class="bt2" id="bReab">Reabrir</button>'}${EU.papel === 'master' ? '<button class="bt2" id="bExcl" style="color:var(--err)">Excluir processo</button>' : ''}</div></div>
       ${als.filter(a => a.status === 'aberto').length ? `<div class="banner al"><div><div class="t">${als.filter(a => a.status === 'aberto').length} alerta(s) de mudança no catálogo</div><div class="d">Itens deste processo mudaram no catálogo depois da última análise. Revise numerário, BL/CE, planilha de diferimento de ICMS e rode nova análise.</div></div><button class="bt2" onclick="location.hash='alertas'">Ver alertas</button></div>` : ''}
-      <div class="row r3">${['pre_alerta', 'invoice_catalogo', 'pre_registro'].map(fz => { const u = anals.find(a => a.fase === fz); return `<div class="card"><h2>${FASE_TITULO[fz]}</h2><p class="cs">${fz === 'pre_alerta' ? 'Invoice, packing list e BL.' : fz === 'invoice_catalogo' ? 'Invoice contra o Catálogo de Produtos: NCM, descrição e fabricante de cada item.' : 'TXT do TOTVS, invoice e/ou packing list finais e validação do diferimento de ICMS.'}</p>
-        ${u ? `<div class="sm">Última: <a href="#a-${u.id}">análise nº ${u.numero}</a> · ${dataHora(u.criado_em)} · ${esc(u.analista_nome)}</div><div style="margin:6px 0">${chipsResumo(u.resumo)} ${u.decisao ? (u.decisao === 'seguir' ? '<span class="badge sev-ok">Seguir</span>' : '<span class="badge sev-bloqueante">Não seguir</span>') : '<span class="badge">decisão pendente</span>'}</div>` : '<div class="sm mut" style="margin:6px 0">Ainda não analisada.</div>'}
-        <div class="acts"><button class="bt${u ? '2' : ''}" data-rodar="${fz}">${u ? 'Rodar com novos documentos' : 'Rodar fase'}</button>${u ? `<button class="bt" data-rean="${fz}" title="Mesmos documentos da última análise, com o catálogo e as regras atuais">Reanalisar</button>` : ''}</div></div>`; }).join('')}</div>
-      ${(() => { const u = anals.find(a => a.fase === 'nf_entrada'); return `<div class="card"><h2>Fase 4 · NF de entrada (TXT para o TOTVS)</h2><p class="cs">Valida o TXT da nota de entrada gerado pelo nosso sistema no layout do TOTVS e confronta com a DUIMP, a invoice e o espelho da NF. Gera o TXT corrigido.</p>
-        ${u ? `<div class="sm">Última: <a href="#a-${u.id}">validação nº ${u.numero}</a> · ${dataHora(u.criado_em)} · ${esc(u.analista_nome)}</div><div style="margin:6px 0">${chipsResumo(u.resumo)}</div>` : '<div class="sm mut" style="margin:6px 0">TXT ainda não validado.</div>'}
-        <div class="acts"><button class="bt${u ? '2' : ''}" id="bNF">${u ? 'Validar outro TXT' : 'Validar TXT da NF'}</button></div></div>`; })()}
-      <div class="card"><h2>Análises</h2><p class="cs">Cada análise guarda os documentos usados, o catálogo vigente na data e quem a realizou.</p>
-      ${anals.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nº</th><th>Fase</th><th>Data</th><th>Analista</th><th>Resultado</th><th>Decisão</th><th>PDF para o cliente</th></tr></thead><tbody>${anals.map(a => `<tr class="cl" data-a="${a.id}"><td><b>${a.numero}</b></td><td>${FASES[a.fase]}</td><td>${dataHora(a.criado_em)}</td><td>${esc(a.analista_nome)}</td><td>${chipsResumo(a.resumo)}</td><td>${a.decisao ? (a.decisao === 'seguir' ? '<span class="badge sev-ok">Seguir</span>' : '<span class="badge sev-bloqueante">Não seguir</span>') : '<span class="mut sm">pendente</span>'}</td><td style="white-space:nowrap">${a.fase === 'nf_entrada' ? '<span class="sm mut">interno</span>' : `<button class="bt3" data-gpdf="${a.id}" title="Montar o PDF para o cliente">${a.pdf_path ? 'refazer' : 'gerar'}</button>${a.pdf_path ? ` <button class="bt3" data-pdf="${esc(a.pdf_path)}">baixar</button>` : ''}`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhuma análise ainda.</div>'}</div>
-      <div class="card"><h2>Documentos enviados</h2>${docs.length ? `<table class="tb"><thead><tr><th>Tipo</th><th>Arquivo</th><th>Enviado por</th><th>Data</th><th></th></tr></thead><tbody>${docs.map(d => `<tr><td>${esc(TIPOS[d.tipo] || d.tipo)}</td><td>${esc(d.arquivo_nome)}</td><td>${esc(nomeUsuario(d.enviado_por))}</td><td>${dataHora(d.enviado_em)}</td><td style="white-space:nowrap">${d.storage_path ? `<button class="bt3" data-doc="${esc(d.storage_path)}" data-nome="${esc(d.arquivo_nome)}">baixar</button>` : ''}${d.storage_path && /\.(pdf|jpe?g|png)$/i.test(d.arquivo_nome) && ['invoice', 'packing', 'invoice_packing', 'bl'].includes(d.tipo) ? ` <button class="bt3" data-reler="${d.id}" title="Lê de novo o arquivo já enviado, com o leitor atual">ler novamente</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhum documento.</div>'}</div>
+      <div class="fases" id="fases">${abas()}</div>
+      <div id="painelFase">${painel(fase)}</div>
+      <details class="card"><summary><b>Todos os documentos do processo</b> <span class="sm mut">(${docs.length})</span></summary>${docs.length ? `<div class="tbw" style="margin-top:12px"><table class="tb"><thead><tr><th>Tipo</th><th>Arquivo</th><th>Enviado por</th><th>Data</th><th></th></tr></thead><tbody>${docs.map(d => linhaDoc(Object.assign({}, d, { usadoEm: undefined }))).join('')}</tbody></table></div>` : '<div class="empty">Nenhum documento.</div>'}</details>
       ${als.length ? `<div class="card"><h2>Histórico de alertas</h2><table class="tb"><thead><tr><th>Data</th><th>Código interno</th><th>Mudança</th><th>Status</th></tr></thead><tbody>${als.map(a => `<tr><td>${dataHora(a.criado_em)}</td><td class="mono">${esc(a.codigo_interno)}</td><td>${esc(ncmTexto(a.mensagem))}</td><td>${a.status === 'aberto' ? '<span class="badge sev-alerta">aberto</span>' : `<span class="badge sev-ok">resolvido</span><div class="sm mut">${esc(nomeUsuario(a.resolvido_por))} · ${esc(a.nota || '')}</div>`}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
-    $('#bNova').onclick = () => { location.hash = 'nova-' + p.id; };
-    $('#bNF').onclick = () => { location.hash = 'nf-' + p.id; };
+    const trocarFase = fz => { fase = fz; history.replaceState(null, '', '#p-' + p.id + '~' + fz); PILHA[PILHA.length - 1] = 'p-' + p.id + '~' + fz; $('#fases').innerHTML = abas(); $('#painelFase').innerHTML = painel(fz); };
+    if (!faseQ) { history.replaceState(null, '', '#p-' + p.id + '~' + fase); PILHA[PILHA.length - 1] = 'p-' + p.id + '~' + fase; }
     const rean = async fases => {
       const m = modal({ titulo: 'Reanalisando', corpo: '<p class="sm" id="rePr">Preparando…</p>', botoes: [] });
       try {
         let an = null;
-        for (const fz of fases) an = await reanalisar(p, fz, t => { const e = $('#rePr', m.el); if (e && t) e.textContent = `${FASES[fz]}: ${t}`; });
+        for (const fz of fases) an = fz === 'nf_entrada' ? await reanalisarNF(p, t => { const e = $('#rePr', m.el); if (e && t) e.textContent = t; }) : await reanalisar(p, fz, t => { const e = $('#rePr', m.el); if (e && t) e.textContent = `${FASES[fz]}: ${t}`; });
         m.fechar(); toast(fases.length > 1 ? 'As duas fases foram reanalisadas.' : 'Reanálise concluída.'); contadores();
         location.hash = fases.length > 1 ? 'p-' + p.id + '-' + Date.now() : 'a-' + an.id;
       } catch (e) { m.fechar(); toast(erroMsg(e), true); }
     };
-    const bT = $('#bReTodas'); if (bT) bT.onclick = () => rean(['pre_alerta', 'pre_registro']);
     const bX = $('#bExcl');
     if (bX) bX.onclick = () => modal({
       titulo: 'Excluir processo', corpo: `<p>Isto apaga o processo <b>IP ${esc(p.ref_cliente)}</b>, com ${anals.length} análise(s), ${docs.length} documento(s), ocorrências, alertas e PDFs. Não tem como desfazer.</p><label class="f">Para confirmar, digite a referência do cliente (${esc(p.ref_cliente)})</label><input class="in" id="xRef">`,
@@ -316,7 +357,9 @@
       } }]
     });
     view().onclick = e => {
-      const rd = e.target.closest('[data-rodar]'); if (rd) { location.hash = 'nova-' + p.id + '~' + rd.dataset.rodar; return; }
+      const fb = e.target.closest('[data-fase]'); if (fb) return trocarFase(fb.dataset.fase);
+      const nv = e.target.closest('[data-novos]'); if (nv) { location.hash = nv.dataset.novos === 'nf_entrada' ? 'nf-' + p.id : 'nova-' + p.id + '~' + nv.dataset.novos; return; }
+      const ab = e.target.closest('[data-abrir]'); if (ab) { location.hash = 'a-' + ab.dataset.abrir; return; }
       const ra = e.target.closest('[data-rean]'); if (ra) return rean([ra.dataset.rean]);
       const pdf = e.target.closest('[data-pdf]'); if (pdf) { e.stopPropagation(); return baixarArquivo(pdf.dataset.pdf, pdf.dataset.pdf.split('/').pop()); }
       const gp = e.target.closest('[data-gpdf]'); if (gp) { e.stopPropagation(); location.hash = 'a-' + gp.dataset.gpdf + '-pdf'; return; }
@@ -602,7 +645,7 @@
     await carregarRegras();
     const S = { proc: procId || '', fase: faseQ === 'pre_registro' || faseQ === 'invoice_catalogo' ? faseQ : 'pre_alerta', slots: {}, anteriores: {} };
     SLOTS_VIVOS = S.slots;
-    view().innerHTML = `<div class="top"><div><div class="eb">Nova análise</div><h1 class="tt">Conferência <span>documental</span></h1><div class="sub">Envie os documentos, rode a análise e trate as ocorrências. Sem tolerância: qualquer divergência vira ocorrência.</div></div></div>
+    view().innerHTML = `${procId ? voltarBtn('p-' + procId + '~' + (faseQ || 'pre_alerta')) : voltarBtn('painel')}<div class="top"><div><div class="eb">Nova análise</div><h1 class="tt">Conferência <span>documental</span></h1><div class="sub">Envie os documentos, rode a análise e trate as ocorrências. Sem tolerância: qualquer divergência vira ocorrência.</div></div></div>
       <div class="card"><h2><span class="n">1</span>Processo</h2><p class="cs">Escolha um processo em aberto ou crie um novo pela referência do cliente (IP).</p>
       <div class="row r3"><div><label class="f">Processo existente</label><select class="in" id="nProc"><option value="">+ Novo processo</option>${procs.map(p => `<option value="${p.id}" ${p.id === procId ? 'selected' : ''}>IP ${esc(p.ref_cliente)}${p.ref_agil ? ' · ' + esc(p.ref_agil) : ''}${p.status !== 'aberto' ? ' (' + p.status + ')' : ''}</option>`).join('')}</select></div>
       <div class="novo"><label class="f">Ref. cliente (IP) *</label><input class="in" id="nRc" placeholder="026B/2026"></div><div class="novo"><label class="f">Ref. Ágil</label><input class="in" id="nRa" placeholder="AGIM4407-26"></div></div></div>
@@ -864,24 +907,85 @@
   }
   /* ---------------- Fase 4 · NF de entrada: validador do TXT para o TOTVS ---------------- */
   const NF = () => C.txtnf;
+  // documentos anteriores da fase 4 (última validação) e invoice já lida no processo, para reaproveitar
+  async function anterioresNF(p) {
+    const [ult] = await dados(sb.from('confere_analises').select('id,documentos').eq('processo_id', p.id).eq('fase', 'nf_entrada').order('criado_em', { ascending: false }).limit(1));
+    const ids = ult ? (ult.documentos || []).map(d => d.id) : [];
+    const usados = ids.length ? await dados(sb.from('confere_documentos').select('id,tipo,arquivo_nome,arquivo_hash,enviado_em,enviado_por,storage_path,extraido').in('id', ids)) : [];
+    const ant = { txt: usados.find(d => d.tipo === 'txt_nf') || null, duimp: usados.find(d => d.tipo === 'duimp') || null, espelho: usados.find(d => d.tipo === 'espelho_nf') || null, invoice: usados.find(d => ['invoice', 'invoice_packing'].includes(d.tipo)) || null };
+    if (!ant.invoice) {
+      const invDocs = await dados(sb.from('confere_documentos').select('id,tipo,arquivo_nome,arquivo_hash,enviado_em,enviado_por,storage_path,extraido').eq('processo_id', p.id).in('tipo', ['invoice', 'invoice_packing']).order('enviado_em', { ascending: false }).limit(5));
+      ant.invoice = invDocs.find(d => d.extraido && d.extraido.invoice && d.extraido.invoice.itens && d.extraido.invoice.itens.length) || null;
+    }
+    if (ant.invoice && !(ant.invoice.extraido && ant.invoice.extraido.invoice)) ant.invoice = null;
+    return ant;
+  }
+  // grava a validação: S tem, por quadro, um arquivo novo (file) ou um documento anterior (doc)
+  async function gravarNF(p, S, prog) {
+    const t = S.txt.t, capa = t.capa;
+    if (capa && U.alnum(capa.v.processo) && U.alnum(p.ref_cliente) && U.alnum(capa.v.processo) !== U.alnum(p.ref_cliente)) throw new Error(`Este TXT é do processo ${String(capa.v.processo).trim()} e você está no processo IP ${p.ref_cliente}.`);
+    await carregarCatalogo();
+    const invoice = S.invoice ? (S.invoice.invoice || (S.invoice.doc && S.invoice.doc.extraido.invoice)) : null;
+    const ref = { duimp: S.duimp ? S.duimp.d : null, espelho: S.espelho ? S.espelho.e : null, invoice, catalogo: CAT || null };
+    prog('Conferindo…');
+    const resultado = NF().validarTxtNF(t, ref);
+    resultado.duimp = ref.duimp; resultado.espelho = ref.espelho;
+    resultado.invoice = invoice ? { numero: invoice.cab.numero, moeda: invoice.cab.moeda, itens: invoice.itens.length } : null;
+    resultado.catalogo = CAT ? { arquivo: CAT.meta.arquivo, geradoEm: CAT.meta.geradoEm } : null;
+    resultado.correcoes = [];
+    const usados = [];
+    const quadros = ['txt', 'duimp', 'espelho', 'invoice'].map(k => [k, S[k]]).filter(([, x]) => x);
+    let n = 0;
+    for (const [k, x] of quadros) {
+      if (x.doc) { usados.push({ id: x.doc.id, tipo: x.doc.tipo, arquivo_nome: x.doc.arquivo_nome, hash: x.doc.arquivo_hash, storage_path: x.doc.storage_path, reaproveitado: true }); continue; }
+      prog(`Enviando arquivos (${++n})…`);
+      const caminho = `processos/${p.id}/${Date.now()}-${nomeSeguro(x.nome)}`;
+      const up = await sb.storage.from('confere').upload(caminho, x.file, { upsert: false, contentType: x.file.type || 'application/octet-stream' });
+      if (up.error) throw up.error;
+      const tipo = k === 'txt' ? 'txt_nf' : k === 'duimp' ? 'duimp' : k === 'espelho' ? 'espelho_nf' : x.tipo;
+      const extraido = k === 'invoice' ? { invoice: x.invoice || null, packing: x.packing || null, leitura: x.leitura ? Object.assign({}, x.leitura, { revisado: x.revisado || null }) : null } : k === 'duimp' ? { duimp: x.d } : k === 'espelho' ? { espelho: x.e } : { txt_nf: { nota: capa ? capa.v.nota : null, itens: t.itens.length, fimLinha: t.fimLinha } };
+      const [d] = await dados(sb.from('confere_documentos').insert({ processo_id: p.id, tipo, arquivo_nome: x.nome, arquivo_hash: x.hash, tamanho: x.file.size, storage_path: caminho, extraido }).select('id,tipo,arquivo_nome,arquivo_hash,storage_path'));
+      usados.push({ id: d.id, tipo: d.tipo, arquivo_nome: d.arquivo_nome, hash: d.arquivo_hash, storage_path: d.storage_path });
+    }
+    prog('Gravando…');
+    const rs = resultado.resumo;
+    const [an] = await dados(sb.from('confere_analises').insert({ processo_id: p.id, fase: 'nf_entrada', catalogo_versao_id: CAT ? CAT.meta.versaoId : null, documentos: usados, resultado, resumo: Object.assign({ bloqueantes: rs.erros, alertas: rs.alertas, infos: rs.infos }, rs) }).select('id'));
+    await dados(sb.from('confere_processos').update({ atualizado_em: new Date().toISOString() }).eq('id', p.id));
+    prog('');
+    return an;
+  }
+  async function txtDoDocumento(doc) {
+    const { data, error } = await sb.storage.from('confere').download(doc.storage_path);
+    if (error) throw error;
+    return NF().lerTxtNF(U.decodificar(await data.arrayBuffer()), doc.arquivo_nome);
+  }
+  // fase 4 de novo com os documentos da última validação (catálogo e validador atuais)
+  async function reanalisarNF(p, passo) {
+    const ant = await anterioresNF(p);
+    if (!ant.txt) throw new Error('Ainda não há validação do TXT da NF neste processo: use "Rodar com novos documentos".');
+    passo('Lendo o TXT guardado…');
+    const S = { txt: { doc: ant.txt, t: await txtDoDocumento(ant.txt) } };
+    if (ant.duimp && ant.duimp.extraido && ant.duimp.extraido.duimp) S.duimp = { doc: ant.duimp, d: ant.duimp.extraido.duimp };
+    if (ant.espelho && ant.espelho.extraido && ant.espelho.extraido.espelho) S.espelho = { doc: ant.espelho, e: ant.espelho.extraido.espelho };
+    if (ant.invoice) S.invoice = { doc: ant.invoice };
+    return gravarNF(p, S, passo);
+  }
   async function vNF(procId) {
     const [p] = await dados(sb.from('confere_processos').select('*').eq('id', procId));
     if (!p) { view().innerHTML = '<div class="card empty">Processo não encontrado.</div>'; return; }
     await carregarCatalogo();
-    // invoice já lida (e com a leitura confirmada) nas fases 1 ou 3: reaproveita sem custo
-    const invDocs = await dados(sb.from('confere_documentos').select('id,tipo,arquivo_nome,arquivo_hash,enviado_em,enviado_por,extraido').eq('processo_id', p.id).in('tipo', ['invoice', 'invoice_packing']).order('enviado_em', { ascending: false }).limit(5));
-    const invAnt = invDocs.find(d => d.extraido && d.extraido.invoice && d.extraido.invoice.itens && d.extraido.invoice.itens.length) || null;
-    const S = { txt: null, duimp: null, espelho: null, invoice: null, usarAnterior: !!invAnt };
+    const ant = await anterioresNF(p);
+    const S = { txt: null, duimp: null, espelho: null, invoice: null };
+    const usar = { txt: !!ant.txt, duimp: !!ant.duimp, espelho: !!ant.espelho, invoice: !!ant.invoice };
     const SL = [
       ['txt', 'TXT da NF de entrada', 'Arquivo .txt gerado pelo nosso sistema para o TOTVS (ESPELHO NF). Obrigatório.', '.txt'],
       ['duimp', 'Extrato da DUIMP', 'PDF do extrato baixado do Portal Único (com texto, não escaneado).', '.pdf'],
       ['espelho', 'Espelho da NF', 'PDF do espelho de nota fiscal gerado pelo nosso sistema.', '.pdf'],
       ['invoice', 'Invoice', 'PDF, imagem ou planilha. Se já foi lida neste processo, pode reaproveitar.', '.pdf,.xlsx,.xls,.xlsm,.jpg,.jpeg,.png']
     ];
-    view().innerHTML = `<div class="top"><div><div class="eb">Fase 4 · NF de entrada</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
-      <div class="sub">Validação do TXT da nota de entrada no layout do TOTVS (TDN: EIC, Layout Nota Fiscal, retorno do despachante) e conferência contra a DUIMP, a invoice e o espelho da NF.</div></div>
-      <div class="acts"><button class="bt2" onclick="location.hash='p-${p.id}'">Voltar ao processo</button></div></div>
-      <div class="card"><h2>Documentos</h2><p class="cs">Arraste os arquivos para cada quadro ou use "Escolher arquivo". Só o TXT é obrigatório; quanto mais documentos, mais completa a conferência.</p><div class="drops" id="nfDrops"></div>
+    view().innerHTML = `${voltarBtn('p-' + p.id + '~nf_entrada')}<div class="top"><div><div class="eb">Fase 4 · NF de entrada</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
+      <div class="sub">Validação do TXT da nota de entrada no layout do TOTVS (TDN: EIC, Layout Nota Fiscal, retorno do despachante) e conferência contra a DUIMP, a invoice e o espelho da NF.</div></div></div>
+      <div class="card"><h2>Documentos</h2><p class="cs">Em cada quadro, reaproveite o documento anterior ou envie outro (arraste ou use "Escolher arquivo"). Só o TXT é obrigatório; quanto mais documentos, mais completa a conferência.</p><div class="drops" id="nfDrops"></div>
       <div class="acts" style="margin-top:14px"><button class="bt" id="bNFval">Validar TXT</button><span class="sm mut" id="nfProg"></span></div></div>`;
     const resumo = k => {
       const x = S[k];
@@ -893,15 +997,15 @@
     };
     const desenhar = () => {
       $('#nfDrops').innerHTML = SL.map(([k, t, h, ac]) => {
-        const x = S[k];
+        const x = S[k], a = ant[k];
         let corpo = '';
         if (x && x.erro) corpo = `<div class="file err">${esc(x.nome)}: ${esc(x.erro)}</div>`;
         else if (x) corpo = `<div class="file">${esc(x.nome)}<br>${resumo(k)}${(x.avisos || []).map(a => `<div class="warn">${esc(a)}</div>`).join('')}${k === 'invoice' && leituraPendente(x) ? `<div class="warn">Leitura de PDF escaneado: confira a leitura antes de validar.</div><button class="bt3" data-nfrev="1">conferir leitura</button> ` : ''}<div><button class="bt3" data-nflimpa="${k}">remover</button></div></div>`;
-        else if (k === 'invoice' && invAnt) corpo = `<div class="file"><label><input type="checkbox" id="nfInvAnt" ${S.usarAnterior ? 'checked' : ''}> Reaproveitar <b>${esc(invAnt.arquivo_nome)}</b></label><div class="sm mut">${esc(invAnt.extraido.invoice.cab.numero || '')} · ${invAnt.extraido.invoice.itens.length} itens · enviada em ${dataHora(invAnt.enviado_em)} por ${esc(nomeUsuario(invAnt.enviado_por))}</div></div>`;
-        return `<div class="drop" data-nfslot="${k}"><h3>${esc(t)}</h3><div class="hint">${esc(h)}</div>${corpo}<div><label class="bt2" style="cursor:pointer">Escolher arquivo<input type="file" hidden data-nfin="${k}" accept="${ac}"></label></div></div>`;
+        else if (a) corpo = `<div class="file"><label><input type="checkbox" data-nfant="${k}" ${usar[k] ? 'checked' : ''}> Reaproveitar <b>${esc(a.arquivo_nome)}</b></label><div class="sm mut">${k === 'invoice' ? esc(a.extraido.invoice.cab.numero || '') + ' · ' + a.extraido.invoice.itens.length + ' itens · ' : ''}enviado em ${dataHora(a.enviado_em)} por ${esc(nomeUsuario(a.enviado_por))}</div></div>`;
+        return `<div class="drop" data-nfslot="${k}"><h3>${esc(t)}</h3><div class="hint">${esc(h)}</div>${corpo}<div><label class="bt2" style="cursor:pointer">${a && !x ? 'Enviar outro arquivo' : 'Escolher arquivo'}<input type="file" hidden data-nfin="${k}" accept="${ac}"></label></div></div>`;
       }).join('');
     };
-    const prog = t => { $('#nfProg').textContent = t || ''; };
+    const prog = t => { const e = $('#nfProg'); if (e) e.textContent = t || ''; };
     const ler = async (k, f) => {
       const buf = await f.arrayBuffer(), hash = await hashArquivo(buf), base = { file: f, buf, hash, nome: f.name };
       if (k === 'txt') {
@@ -926,50 +1030,32 @@
       prog('Lendo ' + f.name + '…');
       try { S[k] = await ler(k, f); } catch (e) { S[k] = { nome: f.name, erro: 'Falha ao ler: ' + erroMsg(e) }; }
       prog('');
-      if (k === 'invoice' && S.invoice && !S.invoice.erro) S.usarAnterior = false;
       desenhar();
     };
     const dr = $('#nfDrops');
     dr.addEventListener('dragover', e => { e.preventDefault(); const d = e.target.closest('.drop'); $$('.drop').forEach(x => x.classList.toggle('on', x === d)); });
     dr.addEventListener('drop', e => { e.preventDefault(); $$('.drop').forEach(x => x.classList.remove('on')); const d = e.target.closest('.drop'); const f = e.dataTransfer.files[0]; if (d && f) atribuir(d.dataset.nfslot, f); });
-    dr.addEventListener('change', e => { const i = e.target.closest('input[data-nfin]'); if (i && i.files.length) { atribuir(i.dataset.nfin, i.files[0]); i.value = ''; } if (e.target.id === 'nfInvAnt') S.usarAnterior = e.target.checked; });
-    dr.addEventListener('click', e => { const l = e.target.closest('[data-nflimpa]'); if (l) { S[l.dataset.nflimpa] = null; if (l.dataset.nflimpa === 'invoice') S.usarAnterior = !!invAnt; desenhar(); } if (e.target.closest('[data-nfrev]')) telaConferencia('invoice', S.invoice, desenhar); });
+    dr.addEventListener('change', e => { const i = e.target.closest('input[data-nfin]'); if (i && i.files.length) { atribuir(i.dataset.nfin, i.files[0]); i.value = ''; } const a = e.target.closest('input[data-nfant]'); if (a) usar[a.dataset.nfant] = a.checked; });
+    dr.addEventListener('click', e => { const l = e.target.closest('[data-nflimpa]'); if (l) { S[l.dataset.nflimpa] = null; desenhar(); } if (e.target.closest('[data-nfrev]')) telaConferencia('invoice', S.invoice, desenhar); });
     desenhar();
     $('#bNFval').onclick = async () => {
       const bt = $('#bNFval');
       try {
         bt.disabled = true;
-        if (!S.txt || S.txt.erro) throw new Error('Envie o TXT da NF de entrada.');
-        const capa = S.txt.t.capa;
-        if (capa && U.alnum(capa.v.processo) && U.alnum(p.ref_cliente) && U.alnum(capa.v.processo) !== U.alnum(p.ref_cliente)) throw new Error(`Este TXT é do processo ${String(capa.v.processo).trim()} e você está no processo IP ${p.ref_cliente}.`);
-        if (S.invoice && !S.invoice.erro && leituraPendente(S.invoice)) { telaConferencia('invoice', S.invoice, desenhar); throw new Error('Confira a leitura da invoice antes de validar.'); }
-        const invoice = S.invoice && !S.invoice.erro ? S.invoice.invoice : (S.usarAnterior && invAnt ? invAnt.extraido.invoice : null);
-        const ref = { duimp: S.duimp && !S.duimp.erro ? S.duimp.d : null, espelho: S.espelho && !S.espelho.erro ? S.espelho.e : null, invoice, catalogo: CAT || null };
-        prog('Conferindo…');
-        const resultado = NF().validarTxtNF(S.txt.t, ref);
-        resultado.duimp = ref.duimp; resultado.espelho = ref.espelho;
-        resultado.invoice = invoice ? { numero: invoice.cab.numero, moeda: invoice.cab.moeda, itens: invoice.itens.length } : null;
-        resultado.catalogo = CAT ? { arquivo: CAT.meta.arquivo, geradoEm: CAT.meta.geradoEm } : null;
-        resultado.correcoes = [];
-        const usados = [];
-        const novos = ['txt', 'duimp', 'espelho', 'invoice'].map(k => [k, S[k]]).filter(([, x]) => x && !x.erro && x.file);
-        let i = 0;
-        for (const [k, x] of novos) {
-          prog(`Enviando arquivos (${++i}/${novos.length})…`);
-          const caminho = `processos/${p.id}/${Date.now()}-${nomeSeguro(x.nome)}`;
-          const up = await sb.storage.from('confere').upload(caminho, x.file, { upsert: false, contentType: x.file.type || 'application/octet-stream' });
-          if (up.error) throw up.error;
-          const tipo = k === 'txt' ? 'txt_nf' : k === 'duimp' ? 'duimp' : k === 'espelho' ? 'espelho_nf' : x.tipo;
-          const extraido = k === 'invoice' ? { invoice: x.invoice || null, packing: x.packing || null, leitura: x.leitura ? Object.assign({}, x.leitura, { revisado: x.revisado || null }) : null } : k === 'duimp' ? { duimp: x.d } : k === 'espelho' ? { espelho: x.e } : { txt_nf: { nota: capa ? capa.v.nota : null, itens: S.txt.t.itens.length, fimLinha: S.txt.t.fimLinha } };
-          const [d] = await dados(sb.from('confere_documentos').insert({ processo_id: p.id, tipo, arquivo_nome: x.nome, arquivo_hash: x.hash, tamanho: x.file.size, storage_path: caminho, extraido }).select('id,tipo,arquivo_nome,arquivo_hash,storage_path'));
-          usados.push({ id: d.id, tipo: d.tipo, arquivo_nome: d.arquivo_nome, hash: d.arquivo_hash, storage_path: d.storage_path });
+        const E = {};
+        for (const k of ['txt', 'duimp', 'espelho', 'invoice']) {
+          const x = S[k];
+          if (x && !x.erro) E[k] = x;
+          else if (!x && ant[k] && usar[k]) {
+            if (k === 'txt') { prog('Lendo o TXT anterior…'); E.txt = { doc: ant.txt, t: await txtDoDocumento(ant.txt) }; }
+            else if (k === 'duimp' && ant.duimp.extraido && ant.duimp.extraido.duimp) E.duimp = { doc: ant.duimp, d: ant.duimp.extraido.duimp };
+            else if (k === 'espelho' && ant.espelho.extraido && ant.espelho.extraido.espelho) E.espelho = { doc: ant.espelho, e: ant.espelho.extraido.espelho };
+            else if (k === 'invoice') E.invoice = { doc: ant.invoice };
+          }
         }
-        if (!S.invoice && S.usarAnterior && invAnt) usados.push({ id: invAnt.id, tipo: invAnt.tipo, arquivo_nome: invAnt.arquivo_nome, hash: invAnt.arquivo_hash, reaproveitado: true });
-        prog('Gravando…');
-        const rs = resultado.resumo;
-        const [an] = await dados(sb.from('confere_analises').insert({ processo_id: p.id, fase: 'nf_entrada', catalogo_versao_id: CAT ? CAT.meta.versaoId : null, documentos: usados, resultado, resumo: Object.assign({ bloqueantes: rs.erros, alertas: rs.alertas, infos: rs.infos }, rs) }).select('id'));
-        await dados(sb.from('confere_processos').update({ atualizado_em: new Date().toISOString() }).eq('id', p.id));
-        prog('');
+        if (!E.txt) throw new Error('Envie o TXT da NF de entrada (ou marque para reaproveitar o anterior).');
+        if (E.invoice && E.invoice.file && leituraPendente(E.invoice)) { telaConferencia('invoice', E.invoice, desenhar); throw new Error('Confira a leitura da invoice antes de validar.'); }
+        const an = await gravarNF(p, E, prog);
         location.hash = 'a-' + an.id + '-nova';
       } catch (e) { prog(''); toast(erroMsg(e), true); }
       finally { bt.disabled = false; }
@@ -981,7 +1067,7 @@
     const [p] = await dados(sb.from('confere_processos').select('*').eq('id', a.processo_id));
     const r = a.resultado || {}, rs = r.resumo || {}, A = r.achados || [];
     const docTxt = (a.documentos || []).find(d => d.tipo === 'txt_nf');
-    const docsTxt = (a.documentos || []).map(d => `${TIPOS[d.tipo] || d.tipo}: ${d.arquivo_nome}${d.reaproveitado ? ' (reaproveitada)' : ''}`).join(' · ');
+    const docsTxt = (a.documentos || []).map(d => `${TIPOS[d.tipo] || d.tipo}: ${d.arquivo_nome}${d.reaproveitado ? ' (reaproveitado)' : ''}`).join(' · ');
     const SEVN = { erro: ['bloqueante', 'Erro'], alerta: ['alerta', 'Alerta'], info: ['info', 'Info'] };
     const linhaA = x => `<tr><td>${`<span class="badge sev-${SEVN[x.sev][0]}">${SEVN[x.sev][1]}</span>`}</td><td class="mono sm">${esc(x.item || '')}</td><td>${esc(x.campo)}</td><td class="sm">${esc(x.msg)}</td><td class="mono sm">${esc(x.encontrado == null ? '' : x.encontrado)}</td><td class="mono sm">${esc(x.esperado == null ? '' : x.esperado)}</td><td style="text-align:center">${x.corr ? `<input type="checkbox" class="ckbox" data-corr="${x.id}" ${x.marcada || x.fixa ? 'checked' : ''} ${x.fixa ? 'disabled title="Sempre aplicada: o arquivo é remontado no layout"' : ''}>` : ''}</td></tr>`;
     const D = r.duimp, E = r.espelho, T = r.totais || {};
@@ -995,9 +1081,9 @@
     const nCorr = A.filter(x => x.corr).length;
     const banner = rs.txtErros ? `<div class="banner al"><div><div class="t">O TXT tem ${rs.txtErros} erro(s): do jeito que está, o TOTVS rejeita ou lê valores errados</div><div class="d">Marque as correções e use "Gerar TXT corrigido". O arquivo novo é remontado no layout e conferido de novo antes do download.</div></div></div>` : `<div class="banner" style="border-color:var(--ok)"><div><div class="t">TXT no layout do TOTVS e com as contas fechando</div><div class="d">${rs.alertas ? `Há ${rs.alertas} alerta(s) para conferir abaixo.` : 'Nenhuma divergência com os documentos enviados.'}</div></div></div>`;
     const bannerEsp = rs.espelho ? `<div class="banner al"><div><div class="t">O espelho da NF tem ${rs.espelho} divergência(s) com o TXT</div><div class="d">O TXT é o que vai para o TOTVS; o espelho precisa mostrar os mesmos valores. Corrigir o espelho antes de enviar ao cliente.</div></div></div>` : '';
-    view().innerHTML = `<div class="top"><div><div class="eb">Validação nº ${a.numero} · NF de entrada</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
+    view().innerHTML = `${voltarBtn('p-' + p.id + '~nf_entrada')}<div class="top"><div><div class="eb">Validação nº ${a.numero} · NF de entrada</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
       <div class="sub">${dataHora(a.criado_em)} · por <b>${esc(a.analista_nome)}</b> · nota ${esc(rs.nota)} · ${rs.itens} item(ns) · validador ${esc(r.versao || '')}<br>${esc(docsTxt)}<br><span class="sm mut">Layout: ${esc(r.layout || '')}</span></div></div>
-      <div class="acts">${docTxt ? `<button class="bt" id="bNFcorr">Gerar TXT corrigido${nCorr ? ` (${nCorr})` : ''}</button>` : ''}<button class="bt2" id="bNFtxt">Copiar texto</button><button class="bt2" onclick="location.hash='p-${p.id}'">Abrir processo</button><button class="bt2" onclick="location.hash='nf-${p.id}'">Validar outro TXT</button></div></div>
+      <div class="acts">${docTxt ? `<button class="bt" id="bNFcorr">Gerar TXT corrigido${nCorr ? ` (${nCorr})` : ''}</button>` : ''}<button class="bt2" id="bNFtxt">Copiar texto</button><button class="bt2" onclick="location.hash='p-${p.id}~nf_entrada'">Abrir processo</button><button class="bt2" onclick="location.hash='nf-${p.id}'">Rodar com novos documentos</button></div></div>
       ${banner}${bannerEsp}
       ${GRUPOS_NF.map(([g, t, d]) => { const l = A.filter(x => x.grupo === g); const fonte = { duimp: D, espelho: E, invoice: r.invoice }[g]; if (!l.length && g !== 'layout' && g !== 'contas' && !fonte) return `<div class="card"><h2>${esc(t)}</h2><p class="cs mut">Documento não enviado nesta validação.</p></div>`; return `<div class="card"><h2>${esc(t)} ${l.length ? chipsResumo({ bloqueantes: l.filter(x => x.sev === 'erro').length, alertas: l.filter(x => x.sev === 'alerta').length, infos: l.filter(x => x.sev === 'info').length }) : '<span class="badge sev-ok">ok</span>'}</h2><p class="cs">${esc(d)}</p>${l.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nível</th><th>Item</th><th>Campo</th><th>O que foi encontrado</th><th>No TXT / doc.</th><th>Esperado</th><th>Corrigir no TXT</th></tr></thead><tbody>${l.map(linhaA).join('')}</tbody></table></div>` : ''}</div>`; }).join('')}
       ${quadro}${itensTb}${hist}`;
@@ -1047,9 +1133,9 @@
     const r = a.resultado || {}, rs = a.resumo || {};
     const docsTxt = (a.documentos || []).map(d => `${TIPOS[d.tipo] || d.tipo}: ${d.arquivo_nome}${d.reaproveitado ? ' (reaproveitado)' : ''}`).join(' · ');
     const pend = ocs.filter(o => o.status !== 'substituida' && o.severidade !== 'info');
-    view().innerHTML = `<div class="top"><div><div class="eb">Análise nº ${a.numero} · ${FASES[a.fase]}</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
+    view().innerHTML = `${voltarBtn('p-' + p.id + '~' + a.fase)}<div class="top"><div><div class="eb">Análise nº ${a.numero} · ${FASES[a.fase]}</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
       <div class="sub">${dataHora(a.criado_em)} · por <b>${esc(a.analista_nome)}</b> · catálogo ${r.resumo && r.resumo.catalogo ? `de ${dataHora(r.resumo.catalogo.geradoEm)}` : 'não carregado'} · motor ${esc(r.versaoMotor || '')}<br>${esc(docsTxt)}</div></div>
-      <div class="acts"><button class="bt" id="bPdf">PDF para o cliente</button><button class="bt2" id="bTxt">Copiar texto</button><button class="bt2" onclick="location.hash='p-${p.id}'">Abrir processo</button><button class="bt2" onclick="location.hash='nova-${p.id}'">Nova análise</button></div></div>
+      <div class="acts"><button class="bt" id="bPdf">PDF para o cliente</button><button class="bt2" id="bTxt">Copiar texto</button><button class="bt2" onclick="location.hash='p-${p.id}~${a.fase}'">Abrir processo</button><button class="bt2" onclick="location.hash='nova-${p.id}~${a.fase}'">Rodar com novos documentos</button></div></div>
       <div id="decisao"></div>
       ${r.leituraPendente ? `<div class="banner al"><div><div class="t">Leitura com pontos sem decisão: ${Object.entries(r.leituraPendente).map(([k, v]) => `${esc(R.DOCS[k] || k)} (${v.length})`).join(', ')}</div><div class="d">As ocorrências de conta, soma e itens desses documentos ficaram como <b>possível erro de leitura</b>: internas e fora do PDF do cliente. Use "Ler novamente" no processo ou rode a fase com o documento e faça a conferência da leitura. Pontos: ${esc(Object.values(r.leituraPendente).flat().slice(0, 4).join('; '))}${Object.values(r.leituraPendente).flat().length > 4 ? '…' : ''}</div></div></div>` : ''}
       <div class="kpis"><div class="kpi"><b>${rs.bloqueantes || 0}</b><span>Bloqueantes</span></div><div class="kpi"><b>${rs.alertas || 0}</b><span>Alertas</span></div><div class="kpi"><b>${rs.infos || 0}</b><span>Informativos</span></div><div class="kpi"><b>${rs.itens || 0}</b><span>Itens conferidos${rs.itensComPendencia ? ` (${rs.itensComPendencia} com pendência)` : ''}</span></div></div>

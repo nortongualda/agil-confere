@@ -777,6 +777,19 @@
       const unicos = [...new Map(itens.map(x => [U.normCod(x.codigo_interno), x])).values()];
       for (let k = 0; k < unicos.length; k += 500) await dados(sb.from('confere_analise_itens').insert(unicos.slice(k, k + 500)));
       const ocs = resultado.achados.map(a => ({ analise_id: an.id, processo_id: proc.id, chave: a.chave, regra: a.regra, titulo: a.titulo, severidade: a.severidade, documento: a.documento, campo: a.campo, item: a.item, encontrado: a.encontrado == null ? null : String(a.encontrado), esperado: a.esperado == null ? null : String(a.esperado), mensagem: a.mensagem, sugestao: a.sugestao, texto_pdf: a.sugestao, base_legal: a.base, interna: !!a.interna, incluir_pdf: !!a.incluirPdf, acao: null, acao_documento: a.acaoDocumento || null }));
+      // a decisão tomada numa análise anterior da mesma fase acompanha a divergência enquanto ela for a mesma
+      // (mesma regra, documento, item, campo, valor encontrado e valor esperado); se algo mudou, volta sem decisão
+      const antIds = (await dados(sb.from('confere_analises').select('id').eq('processo_id', proc.id).eq('fase', fase))).map(x => x.id).filter(x => x !== an.id);
+      if (antIds.length && ocs.length) {
+        const ants = (await todos(() => sb.from('confere_ocorrencias').select('chave,esperado,decisao,acao,acao_documento,nota,tratado_por,tratado_em').in('analise_id', antIds)))
+          .filter(o => o.decisao && o.chave).sort((x, y) => new Date(y.tratado_em || 0) - new Date(x.tratado_em || 0));
+        const mapa = new Map();
+        ants.forEach(o => { const k = o.chave + '\u0001' + (o.esperado || ''); if (!mapa.has(k)) mapa.set(k, o); });
+        ocs.forEach(o => {
+          const d = mapa.get(o.chave + '\u0001' + (o.esperado || ''));
+          if (d) Object.assign(o, { decisao: d.decisao, status: 'tratada', acao: d.acao || null, acao_documento: d.acao_documento || o.acao_documento, nota: d.nota || null, tratado_por: d.tratado_por, tratado_em: d.tratado_em });
+        });
+      }
       for (let k = 0; k < ocs.length; k += 500) await dados(sb.from('confere_ocorrencias').insert(ocs.slice(k, k + 500)));
       const inv = docs.invoice;
       if (inv) await dados(sb.from('confere_processos').update({ invoice: inv.cab.numero || null, exportador: inv.cab.exportador ? inv.cab.exportador.nome : null, atualizado_em: new Date().toISOString() }).eq('id', proc.id));
@@ -904,7 +917,7 @@
     const [rE, rS] = rotulosOc(fase);
     const vv = [o.campo ? `<span>Campo: <b>${esc(o.campo)}</b></span>` : '', o.item ? `<span>Item: <b class="mono">${esc(o.item)}</b></span>` : '', o.encontrado ? `<span>${rE}: <b>${esc(o.encontrado)}</b></span>` : '', o.esperado ? `<span>${rS}: <b>${esc(o.esperado)}</b></span>` : ''].join('');
     return `<div class="oc ${o.severidade} ${o.status === 'tratada' ? 'tratada' : ''}" data-id="${o.id}">
-      <div class="h">${sev(o.severidade)}<b>${esc(o.titulo || o.regra)}</b><span class="mut">${esc(o.regra)} · ${esc(o.base_legal || '')}</span>${o.interna ? '<span class="badge sev-info">interna</span>' : ''}${extra || ''}${o.tratado_por ? `<span class="mut sm" style="margin-left:auto">${o.decisao === 'seguir' ? 'Seguir' : 'Não seguir'} · ${esc(nomeUsuario(o.tratado_por))} · ${dataHora(o.tratado_em)}</span>` : ''}</div>
+      <div class="h">${sev(o.severidade)}<b>${esc(o.titulo || o.regra)}</b><span class="mut">${esc(o.regra)} · ${esc(o.base_legal || '')}</span>${o.interna ? '<span class="badge sev-info">interna</span>' : ''}${extra || ''}${o.tratado_por ? `<span class="mut sm" style="margin-left:auto">${o.decisao === 'seguir' ? 'Seguir' : 'Não seguir'} · ${esc(nomeUsuario(o.tratado_por))} · ${dataHora(o.tratado_em)}${o.tratado_em && o.criado_em && new Date(o.tratado_em) < new Date(o.criado_em) ? ' · <b>mantida da análise anterior</b>' : ''}</span>` : ''}</div>
       <div class="m">${esc(o.mensagem)}</div><div class="vv">${vv}</div>${controlesOcorrencia(o)}</div>`;
   }
   function ligarControles(raiz, lista, aoMudar) {
@@ -1167,10 +1180,12 @@
       <div class="kpis"><div class="kpi"><b>${rs.bloqueantes || 0}</b><span>Bloqueantes</span></div><div class="kpi"><b>${rs.alertas || 0}</b><span>Alertas</span></div><div class="kpi"><b>${rs.infos || 0}</b><span>Informativos</span></div><div class="kpi"><b>${rs.itens || 0}</b><span>Itens conferidos${rs.itensComPendencia ? ` (${rs.itensComPendencia} com pendência)` : ''}</span></div></div>
       <div class="tabs2"><button class="on" data-t="oc">Ocorrências (${ocs.length})</button><button data-t="it">Itens (${(r.itens || []).length})</button><button data-t="ct">Catálogo</button><button data-t="dc">Documentos lidos</button></div>
       <div id="tOc"></div><div id="tIt" class="hide"></div><div id="tCt" class="hide"></div><div id="tDc" class="hide"></div>`;
+    // quantas divergências já têm decisão (as aceitas com "Seguir" saem da lista)
+    const situacaoOc = () => { const ac = pend.filter(o => o.decisao === 'seguir').length, ns = pend.filter(o => o.decisao === 'nao_seguir').length, sd = pend.length - ac - ns; return ac || ns ? `<b>${sd}</b> sem decisão · ${ns} não seguir · ${ac} aceita(s) com Seguir. ` : ''; };
     const desenharDecisao = () => {
       const el = $('#decisao');
       if (a.decisao) el.innerHTML = `<div class="banner ${a.decisao === 'seguir' ? 'ok' : 'er'}"><div><div class="t">Decisão: ${a.decisao === 'seguir' ? 'seguir com o processo' : 'não seguir até os ajustes'}</div><div class="d">${esc(nomeUsuario(a.decisao_por))} · ${dataHora(a.decisao_em)}${a.decisao_nota ? ' · ' + esc(a.decisao_nota) : ''}</div></div><button class="bt2" id="bDec">Alterar decisão</button></div>`;
-      else if (pend.length) el.innerHTML = `<div class="banner al"><div><div class="t">${pend.length} divergência(s) encontrada(s): ${rs.bloqueantes || 0} bloqueante(s) e ${rs.alertas || 0} alerta(s)</div><div class="d">Sem tolerância: trate as ocorrências e registre se o processo segue ou não.</div></div><div class="acts"><button class="bt ok" data-d="seguir">Seguir com ressalvas</button><button class="bt er" data-d="nao_seguir">Não seguir</button></div></div>`;
+      else if (pend.length) el.innerHTML = `<div class="banner al"><div><div class="t">${pend.length} divergência(s) encontrada(s): ${rs.bloqueantes || 0} bloqueante(s) e ${rs.alertas || 0} alerta(s)</div><div class="d">${situacaoOc()}Trate as ocorrências e registre se o processo segue ou não.</div></div><div class="acts"><button class="bt ok" data-d="seguir">Seguir com ressalvas</button><button class="bt er" data-d="nao_seguir">Não seguir</button></div></div>`;
       else el.innerHTML = `<div class="banner ok"><div><div class="t">Nenhuma divergência encontrada</div><div class="d">Documentos em conformidade com as regras ativas.</div></div><button class="bt ok" data-d="seguir">Registrar “seguir”</button></div>`;
     };
     const decidir = dec => modal({
@@ -1180,19 +1195,31 @@
     $('#decisao').onclick = e => { const b = e.target.closest('[data-d]'); if (b) decidir(b.dataset.d); if (e.target.id === 'bDec') { a.decisao = null; desenharDecisao(); } };
     desenharDecisao();
     // ocorrências
-    const filtros = { sev: '', so: false, tipos: new Set() };
+    const filtros = { sev: '', so: false, aceitas: false, tipos: new Set() };
     const desenharOc = () => {
-      const base = ocs.filter(o => (!filtros.sev || o.severidade === filtros.sev) && (!filtros.so || !o.decisao));
+      // aceitas com "Seguir" saem da lista; ficam acessíveis pela caixa "mostrar as aceitas"
+      const nAc = ocs.filter(o => o.decisao === 'seguir').length;
+      const tab = $('.tabs2 [data-t=oc]'); if (tab) tab.textContent = `Ocorrências (${ocs.length - nAc}${nAc ? ` · ${nAc} aceita${nAc > 1 ? 's' : ''}` : ''})`;
+      const base = ocs.filter(o => (!filtros.sev || o.severidade === filtros.sev) && (!filtros.so || !o.decisao) && (filtros.aceitas || o.decisao !== 'seguir'));
       const l = base.filter(o => !filtros.tipos.size || filtros.tipos.has(tipoOc(o, a.fase)[0]));
       const grupos = R.SECOES.map(([k, t]) => [k, t, l.filter(o => o.documento === k)]).filter(g => g[2].length);
-      $('#tOc').innerHTML = `<div class="acts" style="margin-bottom:6px"><select class="in" id="fSev" style="max-width:190px"><option value="">Todas as severidades</option><option value="bloqueante">Bloqueantes</option><option value="alerta">Alertas</option><option value="info">Informativos</option></select><label class="sm"><input type="checkbox" id="fSo" ${filtros.so ? 'checked' : ''}> só sem decisão</label></div>${chipsTipo(base, a.fase, filtros.tipos)}` +
+      $('#tOc').innerHTML = `<div class="acts" style="margin-bottom:6px"><select class="in" id="fSev" style="max-width:190px"><option value="">Todas as severidades</option><option value="bloqueante">Bloqueantes</option><option value="alerta">Alertas</option><option value="info">Informativos</option></select><label class="sm"><input type="checkbox" id="fSo" ${filtros.so ? 'checked' : ''}> só sem decisão</label>${nAc ? `<label class="sm"><input type="checkbox" id="fAc" ${filtros.aceitas ? 'checked' : ''}> mostrar as aceitas com Seguir (${nAc})</label>` : ''}</div>${chipsTipo(base, a.fase, filtros.tipos)}` +
         (grupos.length ? grupos.map(([k, t, g]) => `<div class="grp-doc">${esc(t)}</div>` + g.map(o => cartaoOcorrencia(o, o.status === 'substituida' ? '<span class="badge" style="background:#eee;color:#777">substituída por análise mais nova</span>' : '', a.fase)).join('')).join('') : '<div class="empty">Nenhuma ocorrência com estes filtros.</div>') + quadroTotais(r.totais);
       $('#fSev').value = filtros.sev;
       $('#fSev').onchange = () => { filtros.sev = $('#fSev').value; desenharOc(); };
       $('#fSo').onchange = () => { filtros.so = $('#fSo').checked; desenharOc(); };
+      if ($('#fAc')) $('#fAc').onchange = () => { filtros.aceitas = $('#fAc').checked; desenharOc(); };
       $$('#tOc [data-tipo]').forEach(b => b.onclick = () => { const k = b.dataset.tipo; if (!k) filtros.tipos.clear(); else if (filtros.tipos.has(k)) filtros.tipos.delete(k); else filtros.tipos.add(k); desenharOc(); });
     };
-    ligarControles($('#tOc'), ocs, () => {});
+    ligarControles($('#tOc'), ocs, o => {
+      desenharDecisao();
+      const some = (o.decisao === 'seguir' && !filtros.aceitas) || (o.decisao && filtros.so);
+      if (!some) return desenharOc();
+      const card = $(`#tOc .oc[data-id="${o.id}"]`);
+      if (card) { card.style.transition = 'opacity .35s'; card.style.opacity = '0'; }
+      setTimeout(desenharOc, 380);
+      if (o.decisao === 'seguir' && !filtros.aceitas) toast('Aceita com Seguir: saiu da lista. Para ver de novo, marque "mostrar as aceitas".');
+    });
     desenharOc();
     // itens
     const it = r.itens || [];
@@ -1435,7 +1462,13 @@
     $('#oProc').onchange = e => { f.proc = e.target.value; if (f.proc) fechados.delete(f.proc); desenhar(); };
     const fechados = new Set();
     $('#oLista').addEventListener('click', e => { const g = e.target.closest('[data-p]'); if (g) { e.stopPropagation(); location.hash = 'p-' + g.dataset.p; return; } const t = e.target.closest('[data-tg]'); if (t && !e.target.closest('[data-oc]')) { fechados.has(t.dataset.tg) ? fechados.delete(t.dataset.tg) : fechados.add(t.dataset.tg); desenhar(); } });
-    ligarControles($('#oLista'), ocs, () => {});
+    // com o filtro "Sem decisão", a ocorrência decidida sai da lista
+    ligarControles($('#oLista'), ocs, o => {
+      if (!f.st || o.status === f.st) return;
+      const card = $(`#oLista .oc[data-id="${o.id}"]`);
+      if (card) { card.style.transition = 'opacity .35s'; card.style.opacity = '0'; }
+      setTimeout(desenhar, 380);
+    });
     desenhar();
   }
 

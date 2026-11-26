@@ -7,11 +7,12 @@
   const sb = window.supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'agil-confere-auth' } });
   window.AGIL_SB = sb;
   const SEM_CI = '(sem código interno)';
-  const FASES = { pre_alerta: 'Pré-alerta', pre_registro: 'Pré-registro', nf_entrada: 'NF de entrada' };
+  const FASES = { pre_alerta: 'Pré-alerta', invoice_catalogo: 'Invoice x Catálogo', pre_registro: 'Pré-registro', nf_entrada: 'NF de entrada' };
+  const FASE_TITULO = { pre_alerta: 'Fase 1 · Pré-alerta', invoice_catalogo: 'Fase 2 · Invoice x Catálogo', pre_registro: 'Fase 3 · Pré-registro', nf_entrada: 'Fase 4 · NF de entrada' };
   const TIPOS = { invoice_packing: 'Invoice + Packing List', invoice: 'Invoice', packing: 'Packing List', bl: 'Draft HBL', txt: 'TXT (TOTVS)', relatorio: 'Relatório de itens', diferimento: 'Planilha de diferimento de ICMS', ce: 'CE Mercante', outro: 'Outro', txt_nf: 'TXT da NF de entrada', txt_nf_corrigido: 'TXT da NF corrigido', duimp: 'Extrato da DUIMP', espelho_nf: 'Espelho da NF' };
   const SEV_NOME = { bloqueante: 'Bloqueante', alerta: 'Alerta', info: 'Informativo' };
   const DOCS_ACAO = ['Invoice', 'Packing List', 'HBL', 'CE Mercante', 'TXT', 'Relatório de itens', 'Catálogo de Produtos', 'Outro'];
-  let EU = null, IMP = null, CAT = null, REGRAS_DB = null, ACESSO = [];
+  let EU = null, IMP = null, CAT = null, FAB = null, REGRAS_DB = null, ACESSO = [];
 
   /* ---------------- utilidades de tela ---------------- */
   const $ = (s, el = document) => el.querySelector(s);
@@ -166,6 +167,14 @@
       put('#cntOc', oc.count); put('#cntAl', al.count);
     } catch (e) { /* silencioso */ }
   }
+  async function carregarFabricantes(forcar) {
+    if (FAB !== null && !forcar) return FAB;
+    try {
+      const [f] = await dados(sb.from('confere_fabricantes').select('*').eq('importador_id', IMP.id).order('carregado_em', { ascending: false }).limit(1));
+      FAB = f ? { arquivos: f.arquivos || [], operadores: f.operadores || [], vinculos: f.vinculos || [], carregadoEm: f.carregado_em, carregadoPor: f.carregado_por, id: f.id } : undefined;
+    } catch (e) { console.warn('fabricantes', e); FAB = undefined; }
+    return FAB;
+  }
   async function carregarCatalogo(forcar) {
     if (CAT !== null && !forcar) return CAT;
     const vs = await dados(sb.from('confere_catalogo_versoes').select('*').eq('importador_id', IMP.id).order('gerado_em', { ascending: false, nullsFirst: false }).order('carregado_em', { ascending: false }).limit(1));
@@ -273,7 +282,7 @@
       <div class="sub">${esc(p.invoice ? 'Invoice ' + p.invoice : 'Invoice ainda não lida')} · ${esc(p.exportador || IMP.nome)} · <span class="badge st-${p.status}">${p.status === 'aberto' ? 'Em aberto' : p.status === 'registrado' ? 'Registrado' + (p.duimp ? ' · ' + p.duimp : '') : 'Cancelado'}</span> ${pronto ? '<span class="badge sev-ok">Pronto para registro</span>' : ''}</div></div>
       <div class="acts"><button class="bt" id="bNova">+ Nova análise</button><button class="bt2" id="bEdit">Editar referências</button>${anals.some(a => a.fase === 'pre_alerta') && anals.some(a => a.fase === 'pre_registro') ? '<button class="bt2" id="bReTodas">Reanalisar as duas fases</button>' : ''}${EU.papel === 'master' ? '<button class="bt2" id="bExcl" style="color:var(--err)">Excluir processo</button>' : ''}${p.status === 'aberto' ? '<button class="bt2" id="bReg">Marcar como registrado</button>' : '<button class="bt2" id="bReab">Reabrir</button>'}</div></div>
       ${als.filter(a => a.status === 'aberto').length ? `<div class="banner al"><div><div class="t">${als.filter(a => a.status === 'aberto').length} alerta(s) de mudança no catálogo</div><div class="d">Itens deste processo mudaram no catálogo depois da última análise. Revise numerário, BL/CE, planilha de diferimento de ICMS e rode nova análise.</div></div><button class="bt2" onclick="location.hash='alertas'">Ver alertas</button></div>` : ''}
-      <div class="row r2">${['pre_alerta', 'pre_registro'].map(fz => { const u = anals.find(a => a.fase === fz); return `<div class="card"><h2>${fz === 'pre_alerta' ? 'Fase 1 · Pré-alerta' : 'Fase 3 · Pré-registro'}</h2><p class="cs">${fz === 'pre_alerta' ? 'Invoice, packing list e BL.' : 'TXT do TOTVS, invoice e/ou packing list finais e validação do diferimento de ICMS.'}</p>
+      <div class="row r3">${['pre_alerta', 'invoice_catalogo', 'pre_registro'].map(fz => { const u = anals.find(a => a.fase === fz); return `<div class="card"><h2>${FASE_TITULO[fz]}</h2><p class="cs">${fz === 'pre_alerta' ? 'Invoice, packing list e BL.' : fz === 'invoice_catalogo' ? 'Invoice contra o Catálogo de Produtos: NCM, descrição e fabricante de cada item.' : 'TXT do TOTVS, invoice e/ou packing list finais e validação do diferimento de ICMS.'}</p>
         ${u ? `<div class="sm">Última: <a href="#a-${u.id}">análise nº ${u.numero}</a> · ${dataHora(u.criado_em)} · ${esc(u.analista_nome)}</div><div style="margin:6px 0">${chipsResumo(u.resumo)} ${u.decisao ? (u.decisao === 'seguir' ? '<span class="badge sev-ok">Seguir</span>' : '<span class="badge sev-bloqueante">Não seguir</span>') : '<span class="badge">decisão pendente</span>'}</div>` : '<div class="sm mut" style="margin:6px 0">Ainda não analisada.</div>'}
         <div class="acts"><button class="bt${u ? '2' : ''}" data-rodar="${fz}">${u ? 'Rodar com novos documentos' : 'Rodar fase'}</button>${u ? `<button class="bt" data-rean="${fz}" title="Mesmos documentos da última análise, com o catálogo e as regras atuais">Reanalisar</button>` : ''}</div></div>`; }).join('')}</div>
       ${(() => { const u = anals.find(a => a.fase === 'nf_entrada'); return `<div class="card"><h2>Fase 4 · NF de entrada (TXT para o TOTVS)</h2><p class="cs">Valida o TXT da nota de entrada gerado pelo nosso sistema no layout do TOTVS e confronta com a DUIMP, a invoice e o espelho da NF. Gera o TXT corrigido.</p>
@@ -364,6 +373,7 @@
 
   /* ---------------- nova análise ---------------- */
   const SLOTS = {
+    invoice_catalogo: [['invoice', 'Invoice', 'PDF (com texto ou escaneado), imagem ou planilha, em português. Cada item precisa do código interno, NCM, descrição e fabricante.']],
     pre_alerta: [['invoice', 'Invoice', 'PDF (com texto ou escaneado), imagem ou planilha. Se o packing list (ou o BL) vier no mesmo arquivo ou em outra aba, é lido junto.'], ['packing', 'Packing list', 'Envie aqui se vier em arquivo separado.'], ['bl', 'BL (draft ou original)', 'PDF, imagem ou planilha.']],
     pre_registro: [['txt', 'TXT do TOTVS', 'Arquivo .txt gerado no ERP da Eletra (layout SIGAEIC).'], ['invoice', 'Invoice final', 'PDF, imagem ou planilha. Packing list no mesmo arquivo é lido junto.'], ['packing', 'Packing list final', 'Envie aqui se vier em arquivo separado.'], ['diferimento', 'Validação do diferimento de ICMS', 'Planilha de validação do diferimento (.xlsx).']]
   };
@@ -588,8 +598,9 @@
     const [procId, faseQ] = String(arg || '').split('~');
     const procs = await dados(sb.from('confere_processos').select('id,ref_cliente,ref_agil,invoice,status').eq('importador_id', IMP.id).order('atualizado_em', { ascending: false }).limit(500));
     await carregarCatalogo();
+    await carregarFabricantes();
     await carregarRegras();
-    const S = { proc: procId || '', fase: faseQ === 'pre_registro' ? 'pre_registro' : 'pre_alerta', slots: {}, anteriores: {} };
+    const S = { proc: procId || '', fase: faseQ === 'pre_registro' || faseQ === 'invoice_catalogo' ? faseQ : 'pre_alerta', slots: {}, anteriores: {} };
     SLOTS_VIVOS = S.slots;
     view().innerHTML = `<div class="top"><div><div class="eb">Nova análise</div><h1 class="tt">Conferência <span>documental</span></h1><div class="sub">Envie os documentos, rode a análise e trate as ocorrências. Sem tolerância: qualquer divergência vira ocorrência.</div></div></div>
       <div class="card"><h2><span class="n">1</span>Processo</h2><p class="cs">Escolha um processo em aberto ou crie um novo pela referência do cliente (IP).</p>
@@ -597,6 +608,7 @@
       <div class="novo"><label class="f">Ref. cliente (IP) *</label><input class="in" id="nRc" placeholder="026B/2026"></div><div class="novo"><label class="f">Ref. Ágil</label><input class="in" id="nRa" placeholder="AGIM4407-26"></div></div></div>
       <div class="card"><h2><span class="n">2</span>Fase</h2><div class="fase">
       <label class="on"><input type="radio" name="fase" value="pre_alerta" checked><b>Pré-alerta (fase 1)</b><small>Invoice, packing list e BL recebidos do cliente: exigências do Regulamento Aduaneiro, conferência entre os documentos e situação de cada item no catálogo.</small></label>
+      <label><input type="radio" name="fase" value="invoice_catalogo"><b>Invoice x Catálogo (fase 2)</b><small>Só a invoice: cada item contra o Catálogo de Produtos vigente (NCM, descrição e fabricante vinculado). Aponta qualquer diferença, inclusive de acento, pontuação ou maiúsculas.</small></label>
       <label><input type="radio" name="fase" value="pre_registro"><b>Pré-registro (fase 3)</b><small>TXT do TOTVS, invoice e/ou packing list finais e validação do diferimento de ICMS: conciliação item a item (NCM, quantidades, valores, pesos, descrições) contra o catálogo vigente.</small></label></div></div>
       <div class="card"><h2><span class="n">3</span>Documentos</h2><p class="cs">Arraste os arquivos em qualquer quadro; o sistema reconhece o tipo pelo conteúdo.</p><div class="drops" id="drops"></div>
       <div class="prog" id="catInfo"></div></div>
@@ -612,6 +624,7 @@
         return `<div class="drop" data-slot="${k}"><h3>${esc(t)}</h3><div class="hint">${esc(h)}</div>${corpo}<div><label class="bt2" style="cursor:pointer">Escolher arquivo<input type="file" hidden data-in="${k}" accept=".pdf,.xlsx,.xls,.xlsm,.txt,.csv,.jpg,.jpeg,.png"></label></div></div>`;
       }).join('');
       $('#catInfo').innerHTML = CAT ? `Catálogo vigente: <b>${esc(CAT.meta.arquivo)}</b> (gerado em ${dataHora(CAT.meta.geradoEm)}, ${CAT.meta.total} produtos). <a href="#catalogo">Atualizar catálogo</a>` : `<span style="color:var(--err);font-weight:700">Nenhum catálogo carregado: a análise só roda depois de carregar o JSON do catálogo. <a href="#catalogo">Carregar catálogo</a></span>`;
+      if (S.fase === 'invoice_catalogo') $('#catInfo').innerHTML += `<br>${FAB ? `Fabricantes do catálogo: <b>${FAB.vinculos.length} vínculos</b> e ${FAB.operadores.length} operadores estrangeiros (carregados em ${dataHora(FAB.carregadoEm)}).` : '<span style="color:var(--err);font-weight:700">Arquivo de fabricantes do catálogo não carregado: o fabricante dos itens não será conferido. <a href="#catalogo">Carregar na tela do catálogo</a></span>'}`;
     };
     const atribuir = async (files, alvo) => {
       for (const f of files) {
@@ -665,7 +678,7 @@
     drops.addEventListener('redesenhar', () => desenharSlots());
     drops.addEventListener('click', e => { const l = e.target.closest('[data-limpa]'); if (l) { delete S.slots[l.dataset.limpa]; desenharSlots(); } const r = e.target.closest('[data-rev]'); if (r) { const x = S.slots[r.dataset.rev]; if (x) telaConferencia(r.dataset.rev, x, desenharSlots); } });
     $('#bRodar').onclick = () => rodar(S, procs);
-    if (procId) { S.proc = procId; if (faseQ === 'pre_alerta' || faseQ === 'pre_registro') S.fase = faseQ; else { const an = await dados(sb.from('confere_analises').select('fase').eq('processo_id', procId).order('criado_em', { ascending: false }).limit(1)); if (an[0] && an[0].fase === 'pre_alerta') S.fase = 'pre_registro'; } marcarFase(); }
+    if (procId) { S.proc = procId; if (faseQ === 'pre_alerta' || faseQ === 'pre_registro' || faseQ === 'invoice_catalogo') S.fase = faseQ; else { const an = await dados(sb.from('confere_analises').select('fase').eq('processo_id', procId).order('criado_em', { ascending: false }).limit(1)); if (an[0] && an[0].fase === 'pre_alerta') S.fase = 'pre_registro'; } marcarFase(); }
     await carregarAnteriores();
   }
 
@@ -687,7 +700,8 @@
     passo('Conferindo documentos…');
     await carregarRegras();
     const desl = (REGRAS_DB || []).filter(r => !r.ativa).map(r => r.codigo);
-    const resultado = C.analisar({ fase, processo: { refCliente: proc.ref_cliente, refAgil: proc.ref_agil, cnpj: IMP.cnpj }, docs, catalogo: CAT || null, regrasDesligadas: desl, severidades: Object.fromEntries((REGRAS_DB || []).map(r => [r.codigo, r.severidade])) });
+    if (fase === 'invoice_catalogo') await carregarFabricantes();
+    const resultado = C.analisar({ fase, processo: { refCliente: proc.ref_cliente, refAgil: proc.ref_agil, cnpj: IMP.cnpj }, docs, catalogo: CAT || null, fabricantes: FAB || null, regrasDesligadas: desl, severidades: Object.fromEntries((REGRAS_DB || []).map(r => [r.codigo, r.severidade])) });
       const pl = pendenciasLeitura(docs, leituras);
       if (Object.keys(pl).length) {
         resultado.leituraPendente = pl;
@@ -776,6 +790,7 @@
       }
       if (S.fase === 'pre_alerta' && !docs.invoice && !docs.packing && !docs.bl) throw new Error('Envie ao menos a invoice, o packing list ou o draft do HBL.');
       if (S.fase === 'pre_registro' && !docs.txt) throw new Error('Na fase de pré-registro o TXT do TOTVS é obrigatório.');
+      if (S.fase === 'invoice_catalogo' && !docs.invoice) throw new Error('Na fase Invoice x Catálogo a invoice é obrigatória.');
       if (!CAT) throw new Error('Carregue o catálogo de produtos (JSON do Portal Único) antes de rodar: sem ele os itens não são confrontados com o catálogo. Menu Catálogo de produtos.');
       // processo
       passo('Preparando o processo…');
@@ -1076,7 +1091,9 @@
     const totFora = k => { const l = linhaTot(k); return !l || Object.values(l.porDoc).some(x => !x.ok); };
     const destaca = { qtd: true, valor: totFora('valor'), pesoLiq: totFora('pesoLiq') };
     const ncmTd = (lista, cat) => !lista || !lista.length ? '<td class="mut">—</td>' : `<td class="${cat && lista.some(n => n !== cat) ? 'cel-blq' : ''}">${esc(lista.map(U.fmtNcm).join(' / '))}</td>`;
-    $('#tIt').innerHTML = `<p class="cs">Conciliação por código interno (linhas do mesmo código somadas). A NCM do Catálogo de Produtos é a que vale no registro da DUIMP: em vermelho, o documento que diverge dele. Valor e peso por item só ficam em destaque quando o total daquela coluna passa do limite (US$ 1,00 no valor, 1 kg no peso); dentro do limite, a diferença é arredondamento e vale o total. Clique numa linha para comparar descrições.</p><div class="tbw"><table class="tb"><thead><tr><th>Código</th><th>Status</th><th>Catálogo (produto · NCM)</th><th>NCM invoice</th><th>NCM TXT</th><th>NCM planilha diferimento</th><th class="num">Qtd invoice</th><th class="num">Qtd TXT</th><th class="num">Valor invoice${moedaInv ? ' (' + esc(moedaInv) + ')' : ''}</th><th class="num">Valor TXT${moedaTxt ? ' (' + esc(moedaTxt) + ')' : ''}</th><th class="num">Peso líq. invoice (kg)</th><th class="num">Peso líq. TXT (kg)</th></tr></thead><tbody>${it.map((o, k) => {
+    const NIVEL_TXT = { igual: '<span class="badge sev-ok">igual</span>', caixa: '<span class="badge sev-info">maiúsc./minúsc.</span>', acento: '<span class="badge sev-alerta">acentuação</span>', pontuacao: '<span class="badge sev-alerta">pontuação</span>', diferente: '<span class="badge sev-bloqueante">diferente</span>' };
+    if (a.fase === 'invoice_catalogo') $('#tIt').innerHTML = `<p class="cs">Cada linha da invoice contra o produto ativo do Catálogo de Produtos. Clique numa linha para ver as duas descrições inteiras, com as diferenças marcadas.</p><div class="tbw"><table class="tb"><thead><tr><th>Código</th><th>Status</th><th>Produto no catálogo</th><th>NCM invoice</th><th>NCM catálogo</th><th>Descrição</th><th>Fabricante na invoice</th><th>Fabricante(s) vinculado(s) no catálogo</th></tr></thead><tbody>${it.map((o, k) => `<tr class="cl" data-k="${k}"><td class="mono"><b>${esc(o.codigo)}</b>${o.seq != null ? `<div class="sm mut">linha ${o.seq}</div>` : ''}</td><td><span class="dot ${o.status}"></span></td><td>${o.catalogo ? `${esc(o.catalogo.codigo)} v${esc(o.catalogo.versao)}` : '<span class="mut">—</span>'}</td><td class="${o.catalogo && o.invoice.ncm !== o.catalogo.ncm ? 'cel-blq' : ''}">${o.invoice.ncm ? U.fmtNcm(o.invoice.ncm) : '<span class="mut">não informada</span>'}</td><td>${o.catalogo ? '<b>' + U.fmtNcm(o.catalogo.ncm) + '</b>' : '—'}</td><td>${o.comparacao && o.comparacao.descricao ? NIVEL_TXT[o.comparacao.descricao] : (o.catalogo ? '<span class="mut">não informada</span>' : '—')}</td><td>${esc(o.invoice.fabricante || '') || '<span class="mut">não informado</span>'}${o.invoice.fabPais ? `<div class="sm mut">${esc(o.invoice.fabPais)}</div>` : ''}${o.comparacao && o.comparacao.fabricante && o.comparacao.fabricante !== 'igual' ? ' ' + NIVEL_TXT[o.comparacao.fabricante] : ''}</td><td>${o.fabricantes == null ? '<span class="mut">arquivo não carregado</span>' : o.fabricantes.length ? o.fabricantes.map(f => `${esc(f.nome || 'operador ' + f.operador)}${f.pais ? ` <span class="sm mut">(${esc(f.pais)})</span>` : ''}`).join('<br>') : '<span class="badge sev-bloqueante">nenhum vínculo</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+    else $('#tIt').innerHTML = `<p class="cs">Conciliação por código interno (linhas do mesmo código somadas). A NCM do Catálogo de Produtos é a que vale no registro da DUIMP: em vermelho, o documento que diverge dele. Valor e peso por item só ficam em destaque quando o total daquela coluna passa do limite (US$ 1,00 no valor, 1 kg no peso); dentro do limite, a diferença é arredondamento e vale o total. Clique numa linha para comparar descrições.</p><div class="tbw"><table class="tb"><thead><tr><th>Código</th><th>Status</th><th>Catálogo (produto · NCM)</th><th>NCM invoice</th><th>NCM TXT</th><th>NCM planilha diferimento</th><th class="num">Qtd invoice</th><th class="num">Qtd TXT</th><th class="num">Valor invoice${moedaInv ? ' (' + esc(moedaInv) + ')' : ''}</th><th class="num">Valor TXT${moedaTxt ? ' (' + esc(moedaTxt) + ')' : ''}</th><th class="num">Peso líq. invoice (kg)</th><th class="num">Peso líq. TXT (kg)</th></tr></thead><tbody>${it.map((o, k) => {
       const c = o.catalogo, ncmCat = o.ncmCatalogo || (c && c.produto ? c.produto.ncm : null);
       const catTxt = !c ? '—' : c.status === 'nao_encontrado' ? '<span class="badge sev-bloqueante">não cadastrado</span>' : c.status === 'desativado' ? '<span class="badge sev-bloqueante">desativado</span>' : `${c.status === 'multiplos' ? '<span class="badge sev-alerta">' + c.ativos.length + ' ativos</span> ' : ''}${esc(c.produto.codigo)} v${esc(c.produto.versao)} · <b>${U.fmtNcm(c.produto.ncm)}</b>`;
       return `<tr class="cl" data-k="${k}"><td class="mono"><b>${esc(o.codigo)}</b></td><td><span class="dot ${o.status}"></span></td><td>${catTxt}</td>${ncmTd(o.invoice && o.invoice.ncms, ncmCat)}${ncmTd(o.txt && o.txt.ncms, ncmCat)}${ncmTd(o.diferimento && o.diferimento.ncms, ncmCat)}
@@ -1087,7 +1104,14 @@
       <td class="num"><b>${U.fmtAuto(somaIt('invoice', 'qtd'), 5)}</b></td><td class="num"><b>${it.some(o => o.txt) ? U.fmtAuto(somaIt('txt', 'qtd'), 5) : '—'}</b></td>
       <td class="num"><b>${moedaInv ? esc(moedaInv) + ' ' : ''}${U.fmt(somaIt('invoice', 'total'))}</b></td><td class="num"><b>${it.some(o => o.txt) ? (moedaTxt ? esc(moedaTxt) + ' ' : '') + U.fmt(somaIt('txt', 'valor')) : '—'}</b></td>
       <td class="num"><b>${U.fmt(somaIt('invoice', 'pesoLiq'), 2)}</b></td><td class="num"><b>${it.some(o => o.txt) ? U.fmt(somaIt('txt', 'pesoLiq'), 4) : '—'}</b></td></tr></tfoot></table></div>`;
-    $('#tIt').onclick = e => { const tr = e.target.closest('tr[data-k]'); if (tr) compararDescricoes(it[+tr.dataset.k]); };
+    const marcarDif = (texto, outras) => { const set = new Set(outras.map(t => U.semAc(t).toUpperCase())); return String(texto || '').split(/(\s+)/).map(t => /^\s+$/.test(t) || !t ? t : set.has(U.semAc(t).toUpperCase()) ? `<mark style="background:#fde2e2;color:#a40000">${esc(t)}</mark>` : esc(t)).join(''); };
+    const descF2 = o => {
+      if (!o.catalogo) return toast('Item sem produto ativo no catálogo.', true);
+      const dCat = K.descricaoSemCodigo({ descricao: o.catalogo.descricao, codigosInterno: [] }, o.codigo), dInv = o.invoice.descricao || '';
+      const c = R.compararTexto(dCat, String(dInv).replace(new RegExp('^\\s*' + o.codigo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[-–:]\\s*', 'i'), ''), true);
+      modal({ titulo: `Descrição · ${o.codigo}`, largo: true, corpo: `<p class="sm">Resultado: ${NIVEL_TXT[c.nivel]}${c.preenchidos && c.preenchidos.length ? ` · campos genéricos preenchidos na invoice: ${esc(c.preenchidos.join(' | '))}` : ''}</p><div class="row r2"><div><div class="sm b">Catálogo (produto ${esc(o.catalogo.codigo)} v${esc(o.catalogo.versao)})</div><div class="mono sm" style="white-space:pre-wrap;border:1px solid var(--line);border-radius:8px;padding:10px">${c.nivel === 'diferente' ? marcarDif(dCat, c.soCat) : esc(dCat)}</div></div><div><div class="sm b">Invoice</div><div class="mono sm" style="white-space:pre-wrap;border:1px solid var(--line);border-radius:8px;padding:10px">${c.nivel === 'diferente' ? marcarDif(dInv, c.soInv) : esc(dInv)}</div></div></div><p class="sm mut">Em vermelho, as palavras que só aparecem de um lado.</p>`, botoes: [{ txt: 'Fechar' }] });
+    };
+    $('#tIt').onclick = e => { const tr = e.target.closest('tr[data-k]'); if (!tr) return; if (a.fase === 'invoice_catalogo') descF2(it[+tr.dataset.k]); else compararDescricoes(it[+tr.dataset.k]); };
     // documentos lidos
     const dl = r.documentos || {};
     const kv = o => `<dl class="kv">${Object.entries(o).filter(([, v]) => v != null && v !== '' && typeof v !== 'object').map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
@@ -1223,9 +1247,9 @@
       const pontos = par.secoes.flatMap(x => x.itens.filter(t => t.pedido === 'ajustar' || t.pedido === 'validar'));
       const nAj = pontos.filter(t => t.pedido === 'ajustar').length, nVa = pontos.filter(t => t.pedido === 'validar').length;
       const arquivos = (a.documentos || []).map(d => d.arquivo_nome).filter(Boolean);
-      const faseNome = a.fase === 'pre_alerta' ? 'Fase 1 · Pré-alerta' : 'Fase 3 · Pré-registro';
+      const faseNome = FASE_TITULO[a.fase] || FASES[a.fase];
       const dadosPdf = {
-        titulo: a.fase === 'pre_alerta' ? 'Análise prévia · pré-alerta' : 'Conferência para registro',
+        titulo: a.fase === 'pre_alerta' ? 'Análise prévia · pré-alerta' : a.fase === 'invoice_catalogo' ? 'Conferência da invoice com o Catálogo de Produtos' : 'Conferência para registro',
         subtitulo: `IP ${p.ref_cliente}${p.ref_agil ? ' · ' + p.ref_agil : ''} · Análise nº ${a.numero}`,
         refCurta: `IP ${p.ref_cliente} · nº ${a.numero}`,
         campos: [['Importador', IMP.nome], ['CNPJ', R.fmtCnpj(IMP.cnpj)], ['Exportador', inv.exportador || p.exportador || '—'], ['Ref. cliente (IP)', p.ref_cliente], ['Ref. Ágil', p.ref_agil || '—'], ['Invoice', inv.numero || p.invoice || '—'], ['Incoterm · moeda', [inv.incoterm, inv.moeda].filter(Boolean).join(' · ') || '—'], ['Fase', faseNome], ['Catálogo de produtos', rs.catalogo ? 'versão de ' + dataHora(rs.catalogo.geradoEm) : 'não utilizado']],
@@ -1322,6 +1346,7 @@
   /* ---------------- catálogo ---------------- */
   async function vCatalogo() {
     await carregarCatalogo(true);
+    await carregarFabricantes(true);
     const versoes = await dados(sb.from('confere_catalogo_versoes').select('id,arquivo_nome,gerado_em,total,ativos,desativados,resumo,carregado_por,carregado_em,storage_path').eq('importador_id', IMP.id).order('gerado_em', { ascending: false, nullsFirst: false }).order('carregado_em', { ascending: false }).limit(100));
     const saude = CAT ? K.saudeCatalogo(CAT) : null;
     view().innerHTML = `<div class="top"><div><div class="eb">Base</div><h1 class="tt">Catálogo de produtos <span>Eletra</span></h1><div class="sub">Cada carga do JSON exportado do Portal Único vira uma versão. Nada é sobrescrito: o sistema compara com a versão anterior e gera alertas para processos em aberto.</div></div></div>
@@ -1329,12 +1354,50 @@
         <div class="acts" style="margin-top:12px"><button class="bt2" id="bMult">${saude.multiplos.length} códigos internos com mais de um produto ativo</button><button class="bt2" id="bPh">${saude.placeholders.length} produtos ativos com campos genéricos na descrição</button></div>` : '<div class="empty">Nenhum catálogo carregado ainda. Envie o JSON abaixo.</div>'}</div>
       <div class="card"><h2>Atualizar catálogo</h2><p class="cs">Exporte o catálogo no Portal Único (JSON) e arraste aqui. Antes de salvar, você vê o que mudou.</p>
       <div class="drop" id="cDrop"><h3>JSON do catálogo</h3><div class="hint">Arquivo CATALOGO_PRODUTOS_&lt;CNPJ&gt;_&lt;data&gt;.json</div><div><label class="bt2" style="cursor:pointer">Escolher arquivo<input type="file" hidden id="cIn" accept=".json"></label></div><div id="cPrev"></div></div></div>
+      <div class="card"><h2>Fabricantes do catálogo</h2><p class="cs">Exportações do Portal Único: Catálogo de Operadores Estrangeiros e vínculos fabricante x produto (JSON, CSV ou planilha). Pode enviar os dois arquivos juntos. Usado na Fase 2 · Invoice x Catálogo.</p>
+        ${FAB ? `<dl class="kv"><dt>Carregado</dt><dd>${dataHora(FAB.carregadoEm)} por ${esc(nomeUsuario(FAB.carregadoPor))}</dd><dt>Arquivos</dt><dd>${esc((FAB.arquivos || []).join(', '))}</dd><dt>Conteúdo</dt><dd>${FAB.vinculos.length} vínculos · ${FAB.operadores.length} operadores estrangeiros${CAT ? ` · ${(() => { const ativos = CAT.produtos.filter(K.ehAtivo); const com = ativos.filter(p => (C.fabricantes.fabricantesDoProduto(FAB, p.codigo) || []).length).length; return `${com} de ${ativos.length} produtos ativos com fabricante vinculado`; })()}` : ''}</dd></dl>` : '<p class="sm" style="color:var(--err);font-weight:700">Nenhum arquivo de fabricantes carregado.</p>'}
+        <div class="drop" id="fDrop" style="margin-top:10px"><h3>Arquivos de fabricantes</h3><div class="hint">Operadores estrangeiros e/ou vínculos com os produtos</div><div id="fRes"></div><div><label class="bt2" style="cursor:pointer">Escolher arquivos<input type="file" hidden id="fIn" multiple accept=".json,.csv,.xlsx,.xls"></label></div></div></div>
       <div class="card"><h2>Consultar código interno</h2><div class="acts"><input class="in" id="cQ" placeholder="Ex.: MLT72R12023" style="max-width:300px"><button class="bt2" id="cB">Consultar</button></div><div id="cRes" style="margin-top:12px"></div></div>
       <div class="card"><h2>Versões carregadas</h2>${versoes.length ? `<table class="tb"><thead><tr><th>Gerado em</th><th>Arquivo</th><th>Carregado</th><th class="num">Ativos / total</th><th>Mudanças</th><th>Alertas</th></tr></thead><tbody>${versoes.map(v => `<tr><td>${dataHora(v.gerado_em)}</td><td>${esc(v.arquivo_nome)}</td><td>${dataHora(v.carregado_em)}<div class="sm mut">${esc(nomeUsuario(v.carregado_por))}</div></td><td class="num">${v.ativos} / ${v.total}</td><td>${v.resumo && v.resumo.anterior ? `${v.resumo.alterados || 0} alterados · ${v.resumo.novos || 0} novos · ${v.resumo.removidos || 0} removidos` : '<span class="mut">primeira versão</span>'}</td><td>${v.resumo && v.resumo.alertas ? `<span class="badge sev-alerta">${v.resumo.alertas}</span>` : '<span class="mut">—</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhuma versão.</div>'}</div>`;
     if (CAT) {
       $('#bMult').onclick = () => modal({ titulo: 'Códigos internos com mais de um produto ativo', largo: true, corpo: `<p class="sm mut">A DUIMP pode puxar o produto errado. Mantenha um único produto ativo por código interno.</p><table class="tb"><thead><tr><th>Código interno</th><th>Produtos ativos</th></tr></thead><tbody>${saude.multiplos.map(m => `<tr><td class="mono">${esc(m.codigoInterno)}</td><td>${m.produtos.map(p => `${esc(p.codigo)} v${esc(p.versao)} · ${U.fmtNcm(p.ncm)}`).join('<br>')}</td></tr>`).join('')}</tbody></table>`, botoes: [{ txt: 'Fechar' }] });
       $('#bPh').onclick = () => modal({ titulo: 'Descrições com campos genéricos', largo: true, corpo: `<p class="sm mut">Ex.: XXXX, MMMM. Os valores reais precisam constar na DUIMP.</p><table class="tb"><thead><tr><th>Produto</th><th>Código interno</th><th>Campos</th></tr></thead><tbody>${saude.placeholders.map(m => `<tr><td>${esc(m.codigo)}</td><td class="mono">${esc(m.codigosInterno.join(', '))}</td><td>${esc(m.campos.join(', '))}</td></tr>`).join('')}</tbody></table>`, botoes: [{ txt: 'Fechar' }] });
     }
+    const lerArqFab = async f => {
+      const buf = await f.arrayBuffer();
+      let conteudo;
+      if (/\.json$/i.test(f.name)) conteudo = JSON.parse(U.decodificar(buf));
+      else { const abas = C.lerPastaTrabalho(XLSX, buf); conteudo = (abas[0] && abas[0].linhas) || []; }
+      return C.fabricantes.lerFabricantes(conteudo, f.name);
+    };
+    const receberFab = async files => {
+      const res = $('#fRes');
+      try {
+        const lidos = [];
+        for (const f of files) { res.textContent = 'Lendo ' + f.name + '…'; lidos.push(await lerArqFab(f)); }
+        const avisos = lidos.flatMap(l => l.avisos);
+        const novo = C.fabricantes.juntarFabricantes(lidos.filter(l => l.operadores.length || l.vinculos.length));
+        // vínculos sem nome só valem se houver operadores (novos ou já carregados) para dar o nome
+        if (!novo.operadores.length && FAB && FAB.operadores.length && novo.vinculos.some(v => !v.nome)) { novo.operadores = FAB.operadores; novo.arquivos.push('(operadores da carga anterior)'); }
+        if (!novo.vinculos.length && FAB && FAB.vinculos.length && novo.operadores.length) { novo.vinculos = FAB.vinculos; novo.arquivos.push('(vínculos da carga anterior)'); }
+        const semNome = novo.vinculos.filter(v => !v.nome && !novo.operadores.some(o => String(o.codigo) === String(v.operador))).length;
+        const cobre = CAT ? (() => { const ativos = CAT.produtos.filter(K.ehAtivo); const t = { arquivos: [], operadores: novo.operadores, vinculos: novo.vinculos }; return `${ativos.filter(p => (C.fabricantes.fabricantesDoProduto(t, p.codigo) || []).length).length} de ${ativos.length} produtos ativos do catálogo ficam com fabricante vinculado.`; })() : '';
+        res.innerHTML = `<div class="file">${lidos.map(l => `${esc(l.arquivo)}: ${l.vinculos.length} vínculo(s), ${l.operadores.length} operador(es)`).join('<br>')}${avisos.map(a => `<div class="warn">${esc(a)}</div>`).join('')}${semNome ? `<div class="warn">${semNome} vínculo(s) sem nome do fabricante: envie também a exportação de operadores estrangeiros.</div>` : ''}<div class="sm" style="margin-top:6px">${esc(cobre)}</div>${novo.vinculos.length || novo.operadores.length ? '<div class="acts" style="margin-top:8px"><button class="bt" id="fSalvar">Salvar fabricantes</button></div>' : ''}</div>`;
+        const bs = $('#fSalvar');
+        if (bs) bs.onclick = async () => {
+          bs.disabled = true;
+          try {
+            await dados(sb.from('confere_fabricantes').insert({ importador_id: IMP.id, arquivos: novo.arquivos, operadores: novo.operadores, vinculos: novo.vinculos, resumo: { operadores: novo.operadores.length, vinculos: novo.vinculos.length } }));
+            await carregarFabricantes(true);
+            toast('Fabricantes salvos.');
+            vCatalogo();
+          } catch (e) { bs.disabled = false; toast('Não foi possível salvar: ' + erroMsg(e), true); }
+        };
+      } catch (e) { res.innerHTML = `<div class="file err">${esc(erroMsg(e))}</div>`; }
+    };
+    $('#fIn').onchange = e => { if (e.target.files.length) receberFab([...e.target.files]); };
+    $('#fDrop').addEventListener('dragover', e => { e.preventDefault(); });
+    $('#fDrop').addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) receberFab([...e.dataTransfer.files]); });
     const consultar = async () => {
       const q = $('#cQ').value.trim();
       if (!q) return;
@@ -1411,7 +1474,7 @@
     const P = new Map(procs.map(p => [p.id, p]));
     const analistas = [...new Set(anals.map(a => a.analista_nome))].sort();
     view().innerHTML = `<div class="top"><div><div class="eb">Base</div><h1 class="tt">Histórico de <span>análises</span></h1><div class="sub">Todas as análises, com o perfil de quem realizou, o resultado e a decisão.</div></div></div>
-      <div class="card"><div class="acts" style="margin-bottom:12px"><select class="in" id="hAn" style="max-width:220px"><option value="">Todos os analistas</option>${analistas.map(n => `<option>${esc(n)}</option>`).join('')}</select><select class="in" id="hFa" style="max-width:200px"><option value="">Todas as fases</option><option value="pre_alerta">Pré-alerta</option><option value="pre_registro">Pré-registro</option></select><input class="in" id="hMes" type="month" style="max-width:180px"></div>
+      <div class="card"><div class="acts" style="margin-bottom:12px"><select class="in" id="hAn" style="max-width:220px"><option value="">Todos os analistas</option>${analistas.map(n => `<option>${esc(n)}</option>`).join('')}</select><select class="in" id="hFa" style="max-width:200px"><option value="">Todas as fases</option>${Object.entries(FASES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><input class="in" id="hMes" type="month" style="max-width:180px"></div>
       <div class="tbw"><table class="tb"><thead><tr><th>Data</th><th>Processo</th><th>Fase</th><th>Nº</th><th>Analista</th><th>Resultado</th><th>Decisão</th><th>PDF</th></tr></thead><tbody id="hT"></tbody></table></div></div>`;
     const desenhar = () => {
       const an = $('#hAn').value, fa = $('#hFa').value, mes = $('#hMes').value;

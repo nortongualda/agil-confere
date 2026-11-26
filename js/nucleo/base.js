@@ -809,6 +809,79 @@
     cat.produtos.filter(ehAtivo).forEach(p => { const ph = C.descricao ? C.descricao.placeholders(p.descricao) : []; if (ph.length) placeholders.push({ codigo: p.codigo, codigosInterno: p.codigosInterno, campos: ph }); });
     return { multiplos, placeholders };
   }
+  /* ============================== fabricantes do catálogo ============================== */
+  // Exportações do Portal Único: Catálogo de Operadores Estrangeiros e vínculos fabricante x produto.
+  // O layout exato não é publicado, então os campos são reconhecidos pelo nome (JSON, CSV ou planilha).
+  function achatar(o, pre, out) {
+    out = out || {};
+    Object.entries(o || {}).forEach(([k, v]) => {
+      const kk = (pre ? pre + '.' : '') + semAc(k).toLowerCase().replace(/[^a-z0-9.]/g, '');
+      if (v && typeof v === 'object' && !Array.isArray(v)) achatar(v, kk, out);
+      else out[kk] = v;
+    });
+    return out;
+  }
+  function registrosDe(conteudo) {
+    if (Array.isArray(conteudo)) {
+      if (conteudo.length && Array.isArray(conteudo[0])) { // linhas de planilha: cabeçalho na primeira linha com texto
+        const iH = conteudo.findIndex(l => (l || []).filter(v => String(v == null ? '' : v).trim()).length >= 2);
+        if (iH < 0) return [];
+        const cab = conteudo[iH].map(v => String(v == null ? '' : v));
+        return conteudo.slice(iH + 1).filter(l => (l || []).some(v => String(v == null ? '' : v).trim())).map(l => Object.fromEntries(cab.map((h, i) => [h, l[i]])));
+      }
+      return conteudo;
+    }
+    if (conteudo && typeof conteudo === 'object') { const l = Object.values(conteudo).find(Array.isArray); return l || [conteudo]; }
+    return [];
+  }
+  function lerFabricantes(conteudo, arquivo) {
+    const regs = registrosDe(conteudo).filter(r => r && typeof r === 'object').map(r => achatar(r));
+    const pega = (r, ...res) => { for (const re of res) { const k = Object.keys(r).find(k => re.test(k)); if (k != null && r[k] != null && String(r[k]).trim() !== '') return String(r[k]).trim(); } return null; };
+    const operadores = [], vinculos = [];
+    regs.forEach(r => {
+      const prod = pega(r, /^codigoproduto$/, /^produto\.codigo$/, /^produto$/, /(^|\.)codprod(uto)?$/, /^codigodoproduto$/);
+      const op = pega(r, /^codigooperador(estrangeiro)?$/, /^(fabricante|operador|operadorestrangeiro|fabricanteprodutor)\.codigo$/, /^codigofabricante$/, /^codigodooperador/);
+      const pais = pega(r, /^codigopais$/, /^(fabricante|operador|operadorestrangeiro|fabricanteprodutor)\.(codigo)?pais$/, /^paisorigem$/, /^pais$/, /pais/);
+      const nome = pega(r, /^nome$/, /^(fabricante|operador|operadorestrangeiro|fabricanteprodutor)\.nome$/, /razaosocial/, /^nomeoperador/, /^nomefabricante/, /nome/);
+      const tin = pega(r, /^tin$/, /\.tin$/, /numeroidentificacao/, /identificacao/);
+      const cpfCnpj = pega(r, /^cpfcnpjfabricante$/, /fabricante\.cpfcnpj$/);
+      const conhecido = pega(r, /conhecido/);
+      const situacao = pega(r, /situacao/);
+      const versao = pega(r, /^versao$/, /^(fabricante|operador|operadorestrangeiro)\.versao$/);
+      const codigoInterno = pega(r, /^codigointerno$/, /\.codigointerno$/);
+      if (prod) vinculos.push({ produto: String(prod).replace(/^0+(?=\d)/, ''), operador: op, pais: pais ? pais.toUpperCase().slice(0, 2) : null, nome, tin, cpfCnpj, conhecido: conhecido == null ? null : !/^(false|n|nao|0)$/i.test(semAc(conhecido)), situacao, versaoProduto: pega(r, /^versaoproduto$/, /^produto\.versao$/) });
+      else if ((op || pega(r, /^codigo$/)) && nome) operadores.push({ codigo: op || pega(r, /^codigo$/), pais: pais ? pais.toUpperCase().slice(0, 2) : null, nome, tin, situacao, versao, codigoInterno, endereco: [pega(r, /logradouro/), pega(r, /cidade/)].filter(Boolean).join(', ') || null });
+    });
+    const avisos = [];
+    if (!operadores.length && !vinculos.length) avisos.push(`${arquivo || 'Arquivo'}: não reconheci operadores estrangeiros nem vínculos de fabricante (campos esperados: código do produto, código do operador, país, nome).`);
+    return { arquivo: arquivo || '', operadores, vinculos, avisos };
+  }
+  // junta vários arquivos: operadores dão o nome; vínculos dizem qual fabricante vale para cada produto
+  function juntarFabricantes(lidos) {
+    const ops = new Map(), vinc = [];
+    lidos.forEach(l => l.operadores.forEach(o => { const k = (o.pais || '') + '|' + o.codigo; const ant = ops.get(k); if (!ant || (num(o.versao) || 0) >= (num(ant.versao) || 0)) ops.set(k, o); }));
+    lidos.forEach(l => l.vinculos.forEach(v => vinc.push(v)));
+    const unicos = [...new Map(vinc.map(v => [[v.produto, v.pais || '', v.operador || '', v.cpfCnpj || ''].join('|'), v])).values()];
+    return { arquivos: lidos.map(l => l.arquivo), operadores: [...ops.values()], vinculos: unicos };
+  }
+  function fabricantesDoProduto(fab, produtoCodigo) {
+    if (!fab || !fab.vinculos) return null;
+    if (!fab._idx) {
+      const ops = new Map((fab.operadores || []).map(o => [(o.pais || '') + '|' + o.codigo, o]));
+      const opsSemPais = new Map((fab.operadores || []).map(o => [String(o.codigo), o]));
+      fab._idx = new Map();
+      fab.vinculos.forEach(v => {
+        const o = ops.get((v.pais || '') + '|' + v.operador) || opsSemPais.get(String(v.operador));
+        const f = { operador: v.operador, pais: v.pais || (o && o.pais) || null, nome: v.nome || (o && o.nome) || null, tin: v.tin || (o && o.tin) || null, cpfCnpj: v.cpfCnpj || null, conhecido: v.conhecido, situacao: (o && o.situacao) || v.situacao || null, endereco: o ? o.endereco : null };
+        const k = String(v.produto);
+        if (!fab._idx.has(k)) fab._idx.set(k, []);
+        fab._idx.get(k).push(f);
+      });
+    }
+    return fab._idx.get(String(produtoCodigo).replace(/^0+(?=\d)/, '')) || [];
+  }
+  C.fabricantes = { lerFabricantes, juntarFabricantes, fabricantesDoProduto, achatar };
+
   C.catalogo = { lerCatalogo, indexarCatalogo, consultarCatalogo, descricaoSemCodigo, diffCatalogos, saudeCatalogo, ehAtivo };
 
   /* ============================== descrições ============================== */

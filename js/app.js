@@ -878,7 +878,7 @@
   }
   // na fase 2 o "encontrado" é sempre o que está na invoice e o "esperado" o que está no catálogo
   const rotulosOc = fase => fase === 'invoice_catalogo' ? ['Na invoice', 'No catálogo'] : ['Encontrado', 'Esperado'];
-  const TIPO_F2 = { 'ICA-00': 'Código interno', 'ICA-01': 'NCM', 'ICA-02': 'Descrição', 'ICA-03': 'Fabricante', 'ICA-04': 'Vínculo de fabricante no catálogo', 'CAT-01': 'Cadastro no catálogo', 'CAT-02': 'Cadastro no catálogo', 'CAT-03': 'Cadastro no catálogo' };
+  const TIPO_F2 = { 'ICA-00': 'Código interno', 'ICA-01': 'NCM', 'ICA-02': 'Descrição', 'ICA-03': 'Fabricante', 'ICA-04': 'Vínculo de fabricante no catálogo', 'ICA-05': 'Catálogo com caracteres corrompidos', 'CAT-01': 'Cadastro no catálogo', 'CAT-02': 'Cadastro no catálogo', 'CAT-03': 'Cadastro no catálogo' };
   // tipo de verificação de uma ocorrência (para o filtro): na fase 2 nomes curtos; nas demais, o título da regra
   const tipoOc = (o, fase) => o.regra === 'ICA-03' && /pa[ií]s/i.test(o.campo || '') ? ['F2:pais', 'País do fabricante'] : (fase === 'invoice_catalogo' || /^ICA-/.test(o.regra)) && TIPO_F2[o.regra] ? ['F2:' + TIPO_F2[o.regra], TIPO_F2[o.regra]] : [o.regra, o.titulo || o.regra];
   function chipsTipo(lista, fase, marcados) {

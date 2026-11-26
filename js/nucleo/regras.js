@@ -108,7 +108,8 @@
     ['ICA-01', 'NCM da invoice igual à do catálogo', 'invoice', 'bloqueante', 'Classificação fiscal (NCM) do Catálogo de Produtos', [F2]],
     ['ICA-02', 'Descrição da invoice igual à do catálogo', 'invoice', 'bloqueante', 'RA, art. 557, III, e Catálogo de Produtos (Portal Único)', [F2]],
     ['ICA-03', 'Fabricante da invoice vinculado ao produto no catálogo', 'invoice', 'bloqueante', 'Catálogo de Produtos (Portal Único): fabricante/produtor vinculado ao produto', [F2]],
-    ['ICA-04', 'Fabricante vinculado ao produto no catálogo', 'catalogo', 'bloqueante', 'Catálogo de Produtos (Portal Único): fabricante/produtor vinculado ao produto', [F2]]
+    ['ICA-04', 'Fabricante vinculado ao produto no catálogo', 'catalogo', 'bloqueante', 'Catálogo de Produtos (Portal Único): fabricante/produtor vinculado ao produto', [F2]],
+    ['ICA-05', 'Descrição do catálogo sem caracteres corrompidos', 'catalogo', 'alerta', 'Catálogo de Produtos (Portal Único)', [F2]]
   ].map(([codigo, titulo, documento, severidade, base, fases]) => ({ codigo, titulo, documento, severidade, base, fases }));
   const MAPA = Object.fromEntries(REGRAS.map(r => [r.codigo, r]));
 
@@ -728,14 +729,25 @@
     [['MILIMETROS'], 'MM'], [['MILIMETRO'], 'MM'], [['CENTIMETROS'], 'CM'], [['CENTIMETRO'], 'CM'], [['METROS'], 'M'], [['METRO'], 'M'], [['QUILOMETROS'], 'KM'], [['POLEGADAS'], 'POL'], [['POLEGADA'], 'POL'],
     [['QUILOGRAMAS'], 'KG'], [['QUILOGRAMA'], 'KG'], [['QUILOS'], 'KG'], [['QUILO'], 'KG'], [['MILIGRAMAS'], 'MG'], [['GRAMAS'], 'G'], [['GRAMA'], 'G'], [['MILILITROS'], 'ML'], [['LITROS'], 'L'], [['LITRO'], 'L']
   ];
+  // caracteres corrompidos por codificação (ex.: "ELÃ‰TRICO", "ALUMÃ�NIO"): marcados para não virarem palavra diferente
+  const RE_CORROMPIDO = /Ã[\u0080-\u00BF\u0152-\u0178\u0192\u02C6\u02DC\u2013-\u2122\uFFFD]|\uFFFD/g;
+  const temCorrompido = s => /Ã[\u0080-\u00BF\u0152-\u0178\u0192\u02C6\u02DC\u2013-\u2122\uFFFD]|\uFFFD/.test(String(s || ''));
   function tokensCanonicos(texto) {
-    let t = U.semAc(String(texto == null ? '' : texto)).toUpperCase().replace(/[²]/g, '2').replace(/[³]/g, '3').replace(/[º°ª]/g, ' ');
+    let t = String(texto == null ? '' : texto).replace(RE_CORROMPIDO, '\u0007').replace(/[º°ª]/g, ' ').replace(/[µμ]/g, 'u').replace(/[Ω\u2126]/g, 'OHM').replace(/\u2044/g, '/');
+    // largura total (％, １) e símbolos compostos viram o caractere comum
+    t = U.semAc(t.normalize('NFKC')).toUpperCase().replace(/[²]/g, '2').replace(/[³]/g, '3');
+    // porcentagem em qualquer forma: 5%, 5 %, 5POR CENTO, 5 por cento, 5PCT, 5 porcento
+    t = t.replace(/(\d)\s*(POR\s*CENTO|PERCENTO|PERCENT|PCT)(?![A-Z])/g, '$1%').replace(/(^|[^A-Z])(POR\s+CENTO|PORCENTO)(?![A-Z])/g, '$1%');
+    // ohm: 330Ω, 330 OHMS, e o "O" que o catálogo usa no lugar do Ω (2MO, 5.1KO, 330O)
+    t = t.replace(/(\d)\s*([KM]?)\s*OHMS?(?![A-Z])/g, '$1$2OHM').replace(/(\d)([KM]?)O(?![A-Z0-9])/g, '$1$2OHM');
+    // espaço em volta de hífen ou barra entre números não muda o número ("SOT-23- 3" = "SOT-23-3")
+    t = t.replace(/(\d)\s*([\-\/])\s*(?=\d)/g, '$1$2');
     t = t.replace(/%/g, ' % ');
     // pontuação: some entre palavras, fica entre dois algarismos
     let out = '';
     for (let k = 0; k < t.length; k++) {
       const ch = t[k];
-      if (/[A-Z0-9%]/.test(ch)) out += ch;
+      if (/[A-Z0-9%\u0007]/.test(ch)) out += ch;
       else if (/[.,\/:\-]/.test(ch) && /\d/.test(t[k - 1] || '') && /\d/.test(t[k + 1] || '')) out += ch;
       else out += ' ';
     }
@@ -782,6 +794,10 @@
       const m = re.exec(jb);
       if (m) return { nivel: 'variacao', preenchidos: m.slice(1) };
     } else if (juntar(ta) === jb) return { nivel: 'variacao', preenchidos: [] };
+    if (ta.some(t => t.includes('\u0007'))) {
+      const re = new RegExp('^' + juntar(ta).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\u0007/g, '[A-Z0-9]?') + '$');
+      if (re.test(jb)) return { nivel: 'variacao', preenchidos: [], corrompido: true };
+    }
     // diferença de conteúdo: palavras (já na forma canônica) que só estão de um lado
     const L = Array.from({ length: ta.length + 1 }, () => new Array(tb.length + 1).fill(0));
     const igual = (x, y) => x === y || (coringa && ehCoringa(x));
@@ -800,8 +816,16 @@
   }
   // país do operador estrangeiro vem em ISO (CN); a invoice traz o nome: converte pela tabela de países do Siscomex
   const ISO_SISCOMEX = { CN: '160', TW: '161', KR: '190', IN: '361', US: '249', DE: '023', JP: '399', IT: '386', ES: '245', FR: '275', GB: '628', MX: '493', VN: '858', HK: '351', BR: '105' };
-  const paisIso = v => { const t = String(v || '').trim().toUpperCase(); if (/^[A-Z]{2}$/.test(t)) return t; const sc = paisCodigo(v); return sc ? (Object.keys(ISO_SISCOMEX).find(k => ISO_SISCOMEX[k] === sc) || null) : null; };
-  const nomePaisIso = iso => (ISO_SISCOMEX[iso] && paisNome(ISO_SISCOMEX[iso])) || iso;
+  const PAISES_ISO = { CN: ['CHINA', 'REPUBLICA POPULAR DA CHINA', 'PEOPLES REPUBLIC OF CHINA', 'PRC'], TW: ['TAIWAN', 'FORMOSA'], KR: ['COREIA DO SUL', 'SOUTH KOREA', 'KOREA', 'REPUBLIC OF KOREA'], IN: ['INDIA'], US: ['ESTADOS UNIDOS', 'UNITED STATES', 'USA', 'EUA'], DE: ['ALEMANHA', 'GERMANY'], JP: ['JAPAO', 'JAPAN'], IT: ['ITALIA', 'ITALY'], ES: ['ESPANHA', 'SPAIN'], FR: ['FRANCA', 'FRANCE'], GB: ['REINO UNIDO', 'UNITED KINGDOM', 'UK', 'INGLATERRA', 'ENGLAND'], MX: ['MEXICO'], VN: ['VIETNA', 'VIETNAM', 'VIET NAM'], HK: ['HONG KONG'], BR: ['BRASIL', 'BRAZIL'], ID: ['INDONESIA'], MY: ['MALASIA', 'MALAYSIA'], TH: ['TAILANDIA', 'THAILAND'], PH: ['FILIPINAS', 'PHILIPPINES'], SG: ['CINGAPURA', 'SINGAPURA', 'SINGAPORE'], CH: ['SUICA', 'SWITZERLAND'], NL: ['HOLANDA', 'PAISES BAIXOS', 'NETHERLANDS'], BE: ['BELGICA', 'BELGIUM'], AT: ['AUSTRIA'], PL: ['POLONIA', 'POLAND'], CZ: ['REPUBLICA TCHECA', 'TCHEQUIA', 'CZECH REPUBLIC', 'CZECHIA'], TR: ['TURQUIA', 'TURKEY', 'TURKIYE'], IL: ['ISRAEL'], PT: ['PORTUGAL'], SE: ['SUECIA', 'SWEDEN'], CA: ['CANADA'], AR: ['ARGENTINA'], HU: ['HUNGRIA', 'HUNGARY'], RO: ['ROMENIA', 'ROMANIA'], DK: ['DINAMARCA', 'DENMARK'], FI: ['FINLANDIA', 'FINLAND'], NO: ['NORUEGA', 'NORWAY'], IE: ['IRLANDA', 'IRELAND'], KH: ['CAMBOJA', 'CAMBODIA'], BD: ['BANGLADESH'], PK: ['PAQUISTAO', 'PAKISTAN'], ZA: ['AFRICA DO SUL', 'SOUTH AFRICA'], AU: ['AUSTRALIA'], CL: ['CHILE'], CO: ['COLOMBIA'], PE: ['PERU'], UY: ['URUGUAI', 'URUGUAY'], PY: ['PARAGUAI', 'PARAGUAY'] };
+  const paisIso = v => {
+    const t = U.semAc(String(v || '')).toUpperCase().replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!t) return null;
+    if (/^[A-Z]{2}$/.test(t)) return t;
+    for (const [iso, nomes] of Object.entries(PAISES_ISO)) if (nomes.includes(t)) return iso;
+    for (const [iso, nomes] of Object.entries(PAISES_ISO)) if (nomes.some(n => n.length > 4 && t.includes(n))) return iso;
+    const sc = paisCodigo(v); return sc ? (Object.keys(ISO_SISCOMEX).find(k => ISO_SISCOMEX[k] === sc) || null) : null;
+  };
+  const nomePaisIso = iso => (PAISES_ISO[iso] && PAISES_ISO[iso][0]) || (ISO_SISCOMEX[iso] && paisNome(ISO_SISCOMEX[iso])) || iso;
   function analisarInvoiceCatalogo(entrada) {
     const inv = (entrada.docs || {}).invoice || null, cat = entrada.catalogo || null, fab = entrada.fabricantes || null;
     const A = coletor(F2, entrada.regrasDesligadas, entrada.severidades);
@@ -839,8 +863,13 @@
           o.comparacao.descricao = c.nivel;
           if (c.nivel === 'diferente') {
             const ehDenom = p.denominacao && compararTexto(K.descricaoSemCodigo({ descricao: p.denominacao, codigosInterno: p.codigosInterno }, cod), dInv, false).nivel !== 'diferente';
-            const lst = l => l.length ? l.slice(0, 15).join(' ') + (l.length > 15 ? ` (+${l.length - 15} palavras)` : '') : 'nada';
-            add('ICA-02', { campo: 'Descrição', encontrado: dInv, esperado: dCat, mensagem: `Item ${ref}: a descrição da invoice é diferente da descrição do catálogo (produto ${p.codigo}).${ehDenom ? ' A invoice traz a denominação do produto, não a descrição completa.' : ''} Só no catálogo: ${lst(c.soCat)}. Só na invoice: ${lst(c.soInv)}.`, sugestao: `Gentileza ajustar a descrição do item ${ref} na invoice conforme o Catálogo de Produtos: "${dCat}".`, diff: { soCat: c.soCat, soInv: c.soInv } });
+            const lst = l => l.slice(0, 15).join(' ').replace(/\u0007/g, '?') + (l.length > 15 ? ` (+${l.length - 15} palavras)` : '');
+            const partes = [c.soCat.length ? `está no catálogo e não está na invoice: "${lst(c.soCat)}"` : '', c.soInv.length ? `está na invoice e não está no catálogo: "${lst(c.soInv)}"` : ''].filter(Boolean).join('; ');
+            add('ICA-02', { campo: 'Descrição', encontrado: dInv, esperado: dCat, mensagem: `Item ${ref}: a descrição da invoice é diferente da descrição do catálogo (produto ${p.codigo}).${ehDenom ? ' A invoice traz a denominação do produto, não a descrição completa.' : ''} O que difere: ${partes}.`, sugestao: `Gentileza ajustar a descrição do item ${ref} na invoice conforme o Catálogo de Produtos: "${dCat}".`, diff: { soCat: c.soCat, soInv: c.soInv } });
+          }
+          if (temCorrompido(dCat)) {
+            const ex = (dCat.match(/\S*(Ã[\u0080-\u00BF\u0152-\u0178\u0192\u02C6\u02DC\u2013-\u2122\uFFFD]|\uFFFD)\S*/g) || []).slice(0, 3).join(', ');
+            add('ICA-05', { campo: 'Descrição do catálogo', encontrado: dInv, esperado: dCat, mensagem: `Item ${ref}: a descrição do produto ${p.codigo} no catálogo tem caracteres corrompidos (${ex}). Corrigir no Catálogo de Produtos, porque é esse texto que vai para a DUIMP.${c.nivel !== 'diferente' ? ' Fora isso, a invoice está igual ao catálogo.' : ''}`, sugestao: `Estamos corrigindo a descrição do item ${ref} no Catálogo de Produtos (caracteres corrompidos).`, incluirPdf: false });
           }
           if (c.preenchidos && c.preenchidos.length) {
             o.comparacao.preenchidos = c.preenchidos;

@@ -31,3 +31,8 @@ insert into public.confere_regras (codigo,titulo,documento,severidade,base_legal
 ('ICA-03','Fabricante da invoice vinculado ao produto no catálogo','invoice','bloqueante','Catálogo de Produtos (Portal Único): fabricante/produtor vinculado ao produto',array['invoice_catalogo'],false),
 ('ICA-04','Fabricante vinculado ao produto no catálogo','catalogo','bloqueante','Catálogo de Produtos (Portal Único): fabricante/produtor vinculado ao produto',array['invoice_catalogo'],false)
 on conflict (codigo) do update set titulo = excluded.titulo, documento = excluded.documento, base_legal = excluded.base_legal, fases = excluded.fases;
+
+-- descrição do catálogo com caracteres corrompidos (ex.: "ELÃ‰TRICO")
+insert into public.confere_regras (codigo,titulo,documento,severidade,base_legal,fases,interna) values
+('ICA-05','Descrição do catálogo sem caracteres corrompidos','catalogo','alerta','Catálogo de Produtos (Portal Único)',array['invoice_catalogo'],false)
+on conflict (codigo) do update set titulo = excluded.titulo, documento = excluded.documento, base_legal = excluded.base_legal, fases = excluded.fases;

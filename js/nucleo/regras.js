@@ -9,18 +9,18 @@
   const { norm, normCod, alnum, num, arred, iguais, fmt, fmtAuto, fmtNcm, ncmLimpa, moedaISO, paisCodigo, paisNome, unidadeBase, INCOTERMS, INCOTERM_COM_FRETE, INCOTERM_COM_SEGURO } = U;
   const VERSAO_MOTOR = '1.2 (26/11/2026)';
 
-  const COM_ARTIGO = { diferimento: 'a planilha de validação do diferimento', invoice: 'a invoice', packing: 'o packing list', bl: 'o BL', ce: 'o CE Mercante', txt: 'o TXT', relatorio: 'o relatório de itens', catalogo: 'o Catálogo de Produtos', processo: 'o processo' };
+  const COM_ARTIGO = { diferimento: 'a planilha de validação do diferimento', invoice: 'a invoice', packing: 'o packing list', bl: 'o BL', ce: 'o CE Mercante', txt: 'o TXT', relatorio: 'o relatório de itens', flexus: 'o arquivo do Flexus', catalogo: 'o Catálogo de Produtos', processo: 'o processo' };
   const listaPt = l => l.length <= 1 ? (l[0] || '') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1];
-  const INTERNAS = new Set(['CAT-03', 'CAT-05', 'CAT-06', 'REL-01', 'REL-05', 'ITM-09', 'TXT-13', 'TXT-08', 'BL-16']);
+  const INTERNAS = new Set(['FLX-01', 'FLX-02', 'FLX-03', 'FLX-04', 'FLX-05', 'CAT-03', 'CAT-05', 'CAT-06', 'REL-01', 'REL-05', 'ITM-09', 'TXT-13', 'TXT-08', 'BL-16']);
   const incluirPorPadrao = a => a.severidade !== 'info' && !INTERNAS.has(a.regra) && a.documento !== 'relatorio';
-  const DOCS = { invoice: 'Invoice', packing: 'Packing List', bl: 'HBL', ce: 'CE Mercante', txt: 'TXT (ERP)', relatorio: 'Relatório de itens', diferimento: 'Planilha de validação do diferimento de ICMS', catalogo: 'Catálogo de Produtos', processo: 'Processo' };
-  const SECOES = [['invoice', 'INVOICE'], ['packing', 'PACKING LIST'], ['bl', 'HBL'], ['ce', 'CE MERCANTE'], ['txt', 'TXT'], ['relatorio', 'RELATÓRIO DE ITENS'], ['diferimento', 'PLANILHA DE VALIDAÇÃO DO DIFERIMENTO DE ICMS'], ['catalogo', 'CATÁLOGO DE PRODUTOS'], ['processo', 'OBSERVAÇÕES GERAIS']];
+  const DOCS = { invoice: 'Invoice', packing: 'Packing List', bl: 'HBL', ce: 'CE Mercante', txt: 'TXT (ERP)', relatorio: 'Relatório de itens', diferimento: 'Planilha de validação do diferimento de ICMS', flexus: 'Itens da DUIMP (Flexus)', catalogo: 'Catálogo de Produtos', processo: 'Processo' };
+  const SECOES = [['invoice', 'INVOICE'], ['packing', 'PACKING LIST'], ['bl', 'HBL'], ['ce', 'CE MERCANTE'], ['txt', 'TXT'], ['relatorio', 'RELATÓRIO DE ITENS'], ['diferimento', 'PLANILHA DE VALIDAÇÃO DO DIFERIMENTO DE ICMS'], ['flexus', 'ITENS DA DUIMP (FLEXUS)'], ['catalogo', 'CATÁLOGO DE PRODUTOS'], ['processo', 'OBSERVAÇÕES GERAIS']];
   // o que se pede ao cliente: ajustar o documento ou validar/confirmar a informação
   const VALIDAR = new Set(['ICA-01', 'ICA-03', 'ITM-02', 'DIF-03', 'DIF-05', 'DIF-06', 'DIF-07', 'TOT-01', 'CAT-07', 'INV-05', 'BL-03', 'BL-16', 'TXT-13', 'INV-13']);
   const pedidoPadrao = a => (VALIDAR.has(a.regra) || a.acao === 'ciente_ok' || a.acao === 'ajuste_cliente') ? 'validar' : 'ajustar';
   const PESO_SEV = { bloqueante: 3, alerta: 2, info: 1 };
   const ACOES = { ajuste_cliente: 'Ajuste Cliente', ajuste_catalogo: 'Ajuste Catálogo', ajuste_documento: 'Ajuste Documento', ciente_ok: 'Ciente e OK' };
-  const F1 = 'pre_alerta', F2 = 'invoice_catalogo', F3 = 'pre_registro', AMBAS = [F1, F3];
+  const F1 = 'pre_alerta', F2 = 'invoice_catalogo', F3 = 'pre_registro', FX = 'flexus', AMBAS = [F1, F3];
   const POP = 'Procedimento Operacional Padrão utilizado para Análise de Processos de Importação';
   // limites para diferenças de total (o TXT manda; abaixo disso é arredondamento)
   const LIM = { valor: 1.00, peso: 1.0, qtd: 0.00001, volumes: 0 };
@@ -109,7 +109,12 @@
     ['ICA-02', 'Descrição da invoice igual à do catálogo', 'invoice', 'bloqueante', 'RA, art. 557, III, e Catálogo de Produtos (Portal Único)', [F2]],
     ['ICA-03', 'Fabricante da invoice vinculado ao produto no catálogo', 'invoice', 'bloqueante', 'Catálogo de Produtos (Portal Único): fabricante/produtor vinculado ao produto', [F2]],
     ['ICA-04', 'Fabricante vinculado ao produto no catálogo', 'catalogo', 'bloqueante', 'Catálogo de Produtos (Portal Único): fabricante/produtor vinculado ao produto', [F2]],
-    ['ICA-05', 'Descrição do catálogo sem caracteres corrompidos', 'catalogo', 'alerta', 'Catálogo de Produtos (Portal Único)', [F2]]
+    ['ICA-05', 'Descrição do catálogo sem caracteres corrompidos', 'catalogo', 'alerta', 'Catálogo de Produtos (Portal Único)', [F2]],
+    ['FLX-01', 'Código interno com produto ativo no catálogo', 'flexus', 'bloqueante', 'Catálogo de Produtos (Portal Único)', [FX]],
+    ['FLX-02', 'Produto usado no Flexus igual ao produto ativo do catálogo', 'flexus', 'bloqueante', 'Catálogo de Produtos (Portal Único)', [FX]],
+    ['FLX-03', 'Versão do produto igual à mais nova do catálogo', 'flexus', 'bloqueante', 'Catálogo de Produtos (Portal Único)', [FX]],
+    ['FLX-04', 'NCM do produto e do item iguais à do catálogo', 'flexus', 'bloqueante', 'Classificação fiscal (NCM) do Catálogo de Produtos', [FX]],
+    ['FLX-05', 'Um único produto ativo por código interno', 'flexus', 'alerta', 'Catálogo de Produtos (Portal Único)', [FX]]
   ].map(([codigo, titulo, documento, severidade, base, fases]) => ({ codigo, titulo, documento, severidade, base, fases }));
   const MAPA = Object.fromEntries(REGRAS.map(r => [r.codigo, r]));
 
@@ -674,8 +679,9 @@
 
   /* ---------------- análise ---------------- */
   function analisar(entrada) {
-    const fase = entrada.fase === F3 ? F3 : entrada.fase === F2 ? F2 : F1;
+    const fase = entrada.fase === F3 ? F3 : entrada.fase === F2 ? F2 : entrada.fase === FX ? FX : F1;
     if (fase === F2) return analisarInvoiceCatalogo(entrada);
+    if (fase === FX) return analisarFlexus(entrada);
     const docs = entrada.docs || {};
     const x = {
       fase, f3: fase === F3, proc: entrada.processo || {}, inv: docs.invoice || null, pkl: docs.packing || null, bl: docs.bl || null,
@@ -915,6 +921,55 @@
       versaoMotor: VERSAO_MOTOR, fase: F2, geradoEm: new Date().toISOString(),
       resumo: { bloqueantes: cont('bloqueante'), alertas: cont('alerta'), infos: cont('info'), itens: itens.length, itensComPendencia: itens.filter(i => i.status === 'bloqueante' || i.status === 'alerta').length, documentos: inv ? ['invoice', 'catalogo'] : [], catalogo: cat ? cat.meta : null, fabricantes: fab ? { arquivos: fab.arquivos, operadores: (fab.operadores || []).length, vinculos: (fab.vinculos || []).length, carregadoEm: fab.carregadoEm || null } : null },
       documentos: { invoice: inv ? { numero: inv.cab.numero, data: inv.cab.data, moeda: inv.cab.moeda, exportador: inv.cab.exportador && inv.cab.exportador.nome, ipRef: inv.cab.ipRef, itens: inv.itens.length } : null },
+      achados, itens, totais: null
+    };
+  }
+
+  /* ---------------- Double Check Flexus: o sistema da DUIMP está usando o produto e a versão mais nova do catálogo? ---------------- */
+  function analisarFlexus(entrada) {
+    const fx = (entrada.docs || {}).flexus || null, cat = entrada.catalogo || null;
+    const A = coletor(FX, entrada.regrasDesligadas, entrada.severidades);
+    const itens = [];
+    const porCodigo = new Map();
+    if (cat) cat.produtos.forEach(p => { const k = String(p.codigo).replace(/^0+(?=\d)/, ''); if (!porCodigo.has(k)) porCodigo.set(k, []); porCodigo.get(k).push(p); });
+    const vnum = v => num(v) || 0;
+    if (fx && cat) fx.itens.forEach(i => {
+      const ref = `${i.codigo || '?'} (item ${i.item || i.linha})`;
+      const add = (regra, o) => A.add(regra, Object.assign({ item: ref, incluirPdf: false }, o));
+      const o = { codigo: i.codigo, ref, item: i.item, adicao: i.adicao, status: 'ok', flexus: { produto: i.produto, versao: i.versao, ncmProduto: i.ncmProduto, ncmItem: i.ncmItem, situacao: i.situacao }, catalogo: null };
+      itens.push(o);
+      const prodFx = `produto ${i.produto} versão ${i.versao}`;
+      const q = K.consultarCatalogo(cat, i.codigo);
+      o.catalogo = { status: q.status, ativos: q.ativos.map(p => ({ codigo: p.codigo, versao: p.versao, ncm: p.ncm })), produto: q.produto ? { codigo: q.produto.codigo, versao: q.produto.versao, ncm: q.produto.ncm, situacao: q.produto.situacao } : null };
+      if (q.status === 'nao_encontrado') return add('FLX-01', { campo: 'Cadastro', encontrado: prodFx, esperado: 'código interno não cadastrado', mensagem: `Item ${ref}: o código interno ${i.codigo} não está no catálogo vigente. O Flexus usa o ${prodFx}.` });
+      if (q.status === 'desativado') return add('FLX-01', { campo: 'Situação', encontrado: `${prodFx} (${i.situacao || 'situação não informada'})`, esperado: `só produto desativado (${q.inativos.map(p => p.codigo + ' v' + p.versao).join(', ')})`, mensagem: `Item ${ref}: o código interno ${i.codigo} só tem produto desativado no catálogo vigente, mas o Flexus está usando o ${prodFx}${i.situacao ? ' como "' + i.situacao + '"' : ''}.` });
+      if (q.status === 'multiplos') add('FLX-05', { campo: 'Produtos ativos', encontrado: prodFx, esperado: `${q.ativos.length} produtos ativos: ` + q.ativos.map(p => `${p.codigo} v${p.versao} (NCM ${fmtNcm(p.ncm)})`).join(', '), mensagem: `Item ${ref}: o código interno ${i.codigo} tem ${q.ativos.length} produtos ativos no catálogo; o Flexus pode estar puxando qualquer um deles. A conferência usou o de versão mais recente (${q.produto.codigo}).` });
+      const p = q.produto;
+      const usado = q.ativos.find(a => String(a.codigo) === String(i.produto));
+      const alvo = usado || p;
+      // produto
+      if (!usado) {
+        const doFx = (porCodigo.get(String(i.produto)) || []).sort((a, b) => vnum(b.versao) - vnum(a.versao))[0];
+        const como = !doFx ? `o produto ${i.produto} não está mais no catálogo vigente (foi substituído ou desativado)` : !U.normCod || !(doFx.codigosInterno || []).some(c => normCod(c) === normCod(i.codigo)) ? `o produto ${i.produto} do catálogo é de outro código interno (${(doFx.codigosInterno || []).join(', ') || 'sem código interno'})` : !/^ATIVAD/.test(norm(doFx.situacao)) ? `o produto ${i.produto} está desativado no catálogo vigente` : `o produto ${i.produto} não é o produto ativo deste código interno`;
+        const ncmItemOk = i.ncmItem && i.ncmItem === p.ncm;
+        add('FLX-02', { campo: 'Produto do catálogo', encontrado: `${prodFx}, NCM do produto ${fmtNcm(i.ncmProduto) || '—'}`, esperado: `produto ${p.codigo} versão ${p.versao}, NCM ${fmtNcm(p.ncm)}`, mensagem: `Item ${ref}: o Flexus usa o ${prodFx} (NCM ${fmtNcm(i.ncmProduto) || 'não informada'}), mas ${como}. O produto ativo para o código ${i.codigo} é o ${p.codigo} versão ${p.versao}, NCM ${fmtNcm(p.ncm)}.${ncmItemOk ? ` A NCM do item na DUIMP (${fmtNcm(i.ncmItem)}) já está certa; falta trocar o produto.` : ''} Atualizar o item no Flexus antes do registro.` });
+      } else if (vnum(i.versao) !== vnum(usado.versao)) {
+        const velho = vnum(i.versao) < vnum(usado.versao);
+        add('FLX-03', { severidade: velho ? 'bloqueante' : 'alerta', campo: 'Versão do produto', encontrado: prodFx, esperado: `produto ${usado.codigo} versão ${usado.versao}`, mensagem: velho ? `Item ${ref}: o Flexus está com a versão ${i.versao} do produto ${i.produto}; a versão mais nova no catálogo é a ${usado.versao}. Atualizar o item no Flexus antes do registro.` : `Item ${ref}: o Flexus está com a versão ${i.versao} do produto ${i.produto}, mais nova que a do catálogo carregado no Confere (versão ${usado.versao}). Carregar o catálogo mais recente do Portal Único e rodar de novo.` });
+      }
+      // NCM: a do catálogo é a que vale
+      if (usado && i.ncmProduto && i.ncmProduto !== alvo.ncm) add('FLX-04', { campo: 'NCM do produto (Flexus)', encontrado: fmtNcm(i.ncmProduto), esperado: fmtNcm(alvo.ncm), mensagem: `Item ${ref}: o Flexus está com a NCM ${fmtNcm(i.ncmProduto)} no produto; no catálogo o produto ${alvo.codigo} está na NCM ${fmtNcm(alvo.ncm)}.` });
+      if (!i.ncmItem) add('FLX-04', { campo: 'NCM do item (DUIMP)', encontrado: 'não informada', esperado: fmtNcm(alvo.ncm), mensagem: `Item ${ref}: NCM do item não informada no arquivo do Flexus.` });
+      else if (i.ncmItem !== alvo.ncm) add('FLX-04', { campo: 'NCM do item (DUIMP)', encontrado: fmtNcm(i.ncmItem), esperado: fmtNcm(alvo.ncm), mensagem: `Item ${ref}: o item da DUIMP está com a NCM ${fmtNcm(i.ncmItem)}; no catálogo o produto ${alvo.codigo} está na NCM ${fmtNcm(alvo.ncm)}.` });
+    });
+    const ordemDoc = Object.fromEntries(SECOES.map(([k], i) => [k, i]));
+    const achados = A.lista.sort((a, b) => (ordemDoc[a.documento] - ordemDoc[b.documento]) || (PESO_SEV[b.severidade] - PESO_SEV[a.severidade]) || String(a.item || '').localeCompare(String(b.item || ''), 'pt', { numeric: true }));
+    itens.forEach(o => { const sev = achados.filter(a => a.item === o.ref).reduce((m, a) => Math.max(m, PESO_SEV[a.severidade]), 0); o.status = sev === 3 ? 'bloqueante' : sev === 2 ? 'alerta' : sev === 1 ? 'info' : 'ok'; });
+    const cont = s => achados.filter(a => a.severidade === s).length;
+    return {
+      versaoMotor: VERSAO_MOTOR, fase: FX, geradoEm: new Date().toISOString(),
+      resumo: { bloqueantes: cont('bloqueante'), alertas: cont('alerta'), infos: cont('info'), itens: itens.length, itensComPendencia: itens.filter(i => i.status === 'bloqueante' || i.status === 'alerta').length, documentos: fx ? ['flexus', 'catalogo'] : [], catalogo: cat ? cat.meta : null },
+      documentos: { flexus: fx ? { arquivo: fx.arquivo || null, itens: fx.itens.length, processos: (fx.processos || []).join(', ') } : null },
       achados, itens, totais: null
     };
   }

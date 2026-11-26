@@ -882,6 +882,46 @@
   }
   C.fabricantes = { lerFabricantes, juntarFabricantes, fabricantesDoProduto, achatar };
 
+  /* ============================== itens da DUIMP exportados do Flexus ============================== */
+  // CSV lido como texto (sem converter número: NCM, código e item podem ter zero à esquerda)
+  function csvParaLinhas(texto) {
+    const t = String(texto || '').replace(/^﻿/, '');
+    const primeira = t.split(/\r?\n/)[0] || '';
+    const sep = (primeira.match(/;/g) || []).length > (primeira.match(/,/g) || []).length ? ';' : ',';
+    const linhas = []; let lin = [], campo = '', aspas = false;
+    for (let i = 0; i < t.length; i++) {
+      const ch = t[i];
+      if (aspas) { if (ch === '"') { if (t[i + 1] === '"') { campo += '"'; i++; } else aspas = false; } else campo += ch; continue; }
+      if (ch === '"') aspas = true;
+      else if (ch === sep) { lin.push(campo); campo = ''; }
+      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; lin.push(campo); campo = ''; if (lin.some(v => v !== '')) linhas.push(lin); lin = []; }
+      else campo += ch;
+    }
+    lin.push(campo); if (lin.some(v => v !== '')) linhas.push(lin);
+    return linhas;
+  }
+  const COLS_FLEXUS = [['item', /^ITEM$/], ['adicao', /^ADICAO$/], ['codigo', /^CODIGO$/], ['produto', /^COD\.?\s*CATALOGO$/], ['versao', /^VERSAO$/], ['descricao', /^DESCRICAO$/], ['ncmProduto', /^NCM\s*\(?\s*PRODUTO\s*\)?$/], ['ncmItem', /^NCM\s*\(?\s*ITEM\s*\)?$/], ['situacao', /^SITUACAO\s*PRODUTO$/], ['fabricante', /^FABRICANTE$/], ['opeFabricante', /^COD\.?\s*OPE\s*FABR/], ['paisOrigem', /^PAIS\s*ORIGEM$/], ['po', /^N[ºO°]?\s*PO$/]];
+  function ehFlexus(linhas) { return lerFlexus(linhas, true); }
+  function lerFlexus(linhas, soTestar) {
+    const iH = (linhas || []).slice(0, 10).findIndex(l => { const n = (l || []).map(v => norm(v)); return n.some(v => /^COD\.?\s*CATALOGO$/.test(v)) && n.some(v => /^NCM\s*\(?\s*ITEM/.test(v)) && n.some(v => /^VERSAO$/.test(v)); });
+    if (iH < 0) return soTestar ? false : null;
+    if (soTestar) return true;
+    const cab = linhas[iH].map(v => norm(v));
+    const col = {}; COLS_FLEXUS.forEach(([k, re]) => { const i = cab.findIndex(v => re.test(v)); if (i >= 0) col[k] = i; });
+    const g = (l, k) => col[k] == null ? '' : String(l[col[k]] == null ? '' : l[col[k]]).trim();
+    const ncm8 = v => { const d = String(v || '').replace(/\D/g, ''); return d ? d.padStart(8, '0') : ''; };
+    const itens = [];
+    linhas.slice(iH + 1).forEach((l, k) => {
+      const codigo = g(l, 'codigo'), produto = g(l, 'produto');
+      if (!codigo && !produto) return;
+      itens.push({ linha: iH + k + 2, item: g(l, 'item'), adicao: g(l, 'adicao'), codigo, produto: produto.replace(/^0+(?=\d)/, ''), versao: g(l, 'versao'), descricao: g(l, 'descricao'), ncmProduto: ncm8(g(l, 'ncmProduto')), ncmItem: ncm8(g(l, 'ncmItem')), situacao: g(l, 'situacao'), fabricante: g(l, 'fabricante'), opeFabricante: g(l, 'opeFabricante'), paisOrigem: g(l, 'paisOrigem'), po: g(l, 'po') });
+    });
+    const avisos = [];
+    ['codigo', 'produto', 'versao', 'ncmProduto', 'ncmItem'].forEach(k => { if (col[k] == null) avisos.push(`Coluna "${k}" não encontrada no arquivo do Flexus.`); });
+    return { tipo: 'flexus', itens, avisos, processos: [...new Set(itens.map(i => i.po).filter(Boolean))] };
+  }
+  C.flexus = { csvParaLinhas, lerFlexus, ehFlexus };
+
   C.catalogo = { lerCatalogo, indexarCatalogo, consultarCatalogo, descricaoSemCodigo, diffCatalogos, saudeCatalogo, ehAtivo };
 
   /* ============================== descrições ============================== */

@@ -188,7 +188,7 @@
       y += 10;
       doc.autoTable({
         startY: y, margin: { left: M, right: M, top: TOPO2, bottom: 110 },
-        head: [['Item', 'Documento', 'Campo', 'Encontrado', 'Esperado']],
+        head: [['Item', 'Documento', 'Campo', ...(d.rotulos || ['Encontrado', 'Esperado'])]],
         body: d.detalhes.map(r => [r.item, r.documento, r.campo, r.encontrado, r.esperado].map(limpa)),
         styles: { font: 'Mont', fontStyle: 'normal', fontSize: 7.4, cellPadding: 4, textColor: COR.texto, lineColor: COR.linha, lineWidth: 0.4, overflow: 'linebreak' },
         headStyles: { font: 'Mont', fontStyle: 'bold', fillColor: COR.navy, textColor: [255, 255, 255], fontSize: 7.2 },

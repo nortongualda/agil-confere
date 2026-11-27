@@ -7,7 +7,7 @@
   const C = (typeof module === 'object' && module.exports) ? Object.assign(module.exports, require('./base.js')) : raiz.Confere;
   const U = C.util, D = C.descricao, K = C.catalogo;
   const { norm, normCod, alnum, num, arred, iguais, fmt, fmtAuto, fmtNcm, ncmLimpa, moedaISO, paisCodigo, paisNome, unidadeBase, INCOTERMS, INCOTERM_COM_FRETE, INCOTERM_COM_SEGURO } = U;
-  const VERSAO_MOTOR = '1.3 (27/11/2026)';
+  const VERSAO_MOTOR = '1.4 (27/11/2026)';
 
   const COM_ARTIGO = { diferimento: 'a planilha de validação do diferimento', invoice: 'a invoice', packing: 'o packing list', bl: 'o BL', ce: 'o CE Mercante', txt: 'o TXT', relatorio: 'o relatório de itens', flexus: 'o arquivo do Flexus', catalogo: 'o Catálogo de Produtos', processo: 'o processo' };
   const listaPt = l => l.length <= 1 ? (l[0] || '') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1];
@@ -16,7 +16,7 @@
   const DOCS = { invoice: 'Invoice', packing: 'Packing List', bl: 'HBL', ce: 'CE Mercante', txt: 'TXT (ERP)', relatorio: 'Relatório de itens', diferimento: 'Planilha de validação do diferimento de ICMS', flexus: 'Itens da DUIMP (Flexus)', catalogo: 'Catálogo de Produtos', processo: 'Processo' };
   const SECOES = [['invoice', 'INVOICE'], ['packing', 'PACKING LIST'], ['bl', 'HBL'], ['ce', 'CE MERCANTE'], ['txt', 'TXT'], ['relatorio', 'RELATÓRIO DE ITENS'], ['diferimento', 'PLANILHA DE VALIDAÇÃO DO DIFERIMENTO DE ICMS'], ['flexus', 'ITENS DA DUIMP (FLEXUS)'], ['catalogo', 'CATÁLOGO DE PRODUTOS'], ['processo', 'OBSERVAÇÕES GERAIS']];
   // o que se pede ao cliente: ajustar o documento ou validar/confirmar a informação
-  const VALIDAR = new Set(['ICA-01', 'ICA-03', 'ITM-02', 'DIF-03', 'DIF-05', 'DIF-06', 'DIF-07', 'TOT-01', 'CAT-07', 'INV-05', 'BL-03', 'BL-16', 'TXT-13', 'INV-13']);
+  const VALIDAR = new Set(['ICA-01', 'ICA-03', 'ITM-02', 'DSC-02', 'DIF-03', 'DIF-05', 'DIF-06', 'DIF-07', 'TOT-01', 'CAT-07', 'INV-05', 'BL-03', 'BL-16', 'TXT-13', 'INV-13']);
   const pedidoPadrao = a => (VALIDAR.has(a.regra) || a.acao === 'ciente_ok' || a.acao === 'ajuste_cliente') ? 'validar' : 'ajustar';
   const PESO_SEV = { bloqueante: 3, alerta: 2, info: 1 };
   const ACOES = { ajuste_cliente: 'Ajuste Cliente', ajuste_catalogo: 'Ajuste Catálogo', ajuste_documento: 'Ajuste Documento', ciente_ok: 'Ciente e OK' };
@@ -114,9 +114,102 @@
     ['FLX-02', 'Produto usado no Flexus igual ao produto ativo do catálogo', 'flexus', 'bloqueante', 'Catálogo de Produtos (Portal Único)', [FX]],
     ['FLX-03', 'Versão do produto igual à mais nova do catálogo', 'flexus', 'bloqueante', 'Catálogo de Produtos (Portal Único)', [FX]],
     ['FLX-04', 'NCM do produto e do item iguais à do catálogo', 'flexus', 'bloqueante', 'Classificação fiscal (NCM) do Catálogo de Produtos', [FX]],
-    ['FLX-05', 'Um único produto ativo por código interno', 'flexus', 'alerta', 'Catálogo de Produtos (Portal Único)', [FX]]
+    ['FLX-05', 'Um único produto ativo por código interno', 'flexus', 'alerta', 'Catálogo de Produtos (Portal Único)', [FX]],
+    ['DSC-01', 'Descrição do TXT igual à do catálogo', 'txt', 'bloqueante', 'Descrição da mercadoria (DUIMP) e Catálogo de Produtos (Portal Único)', [F3]],
+    ['DSC-02', 'Especificações técnicas iguais às do catálogo', 'invoice', 'bloqueante', 'RA, art. 557, III', AMBAS],
+    ['DSC-03', 'Máquinas e equipamentos: marca, modelo, ano de fabricação e número de série na invoice', 'invoice', 'bloqueante', 'RA, art. 557, III', AMBAS]
   ].map(([codigo, titulo, documento, severidade, base, fases]) => ({ codigo, titulo, documento, severidade, base, fases }));
   const MAPA = Object.fromEntries(REGRAS.map(r => [r.codigo, r]));
+
+  /* ---------------- especificações técnicas ---------------- */
+  // valores com unidade, convertidos para a unidade base: "1.000 V" = "1 kV" = "1000V"; "0,1 uF" = "100 nF".
+  // unidade com prefixo ambíguo em maiúsculas (MW, MOHM, MF) é comparada como está, sem conversão.
+  const UN_ESPEC = [
+    ['KVA', 'potência aparente', 1e3], ['VA', 'potência aparente', 1],
+    ['KW', 'potência', 1e3], ['W', 'potência', 1], ['MW', 'potência (MW)', 1],
+    ['KV', 'tensão', 1e3], ['VAC', 'tensão', 1], ['VDC', 'tensão', 1], ['VCA', 'tensão', 1], ['VCC', 'tensão', 1], ['MV', 'tensão', 1e-3], ['V', 'tensão', 1],
+    ['KA', 'corrente', 1e3], ['MA', 'corrente', 1e-3], ['UA', 'corrente', 1e-6], ['A', 'corrente', 1],
+    ['GHZ', 'frequência', 1e9], ['MHZ', 'frequência', 1e6], ['KHZ', 'frequência', 1e3], ['HZ', 'frequência', 1],
+    ['MOHM', 'resistência (MΩ)', 1], ['KOHM', 'resistência', 1e3], ['OHM', 'resistência', 1],
+    ['PF', 'capacitância', 1e-12], ['NF', 'capacitância', 1e-9], ['UF', 'capacitância', 1e-6],
+    ['NH', 'indutância', 1e-9], ['UH', 'indutância', 1e-6], ['MH', 'indutância', 1e-3],
+    ['MAH', 'carga', 1e-3], ['AH', 'carga', 1], ['KWH', 'energia', 1e3], ['WH', 'energia', 1],
+    ['GBPS', 'taxa de transmissão', 1e9], ['MBPS', 'taxa de transmissão', 1e6], ['KBPS', 'taxa de transmissão', 1e3], ['BPS', 'taxa de transmissão', 1],
+    ['GBIT', 'memória (bits)', 1e9], ['MBIT', 'memória (bits)', 1e6], ['KBIT', 'memória (bits)', 1e3],
+    ['TB', 'memória', 1e12], ['GB', 'memória', 1e9], ['MB', 'memória', 1e6], ['KB', 'memória', 1e3],
+    ['MM', 'dimensão', 1e-3], ['CM', 'dimensão', 1e-2],
+    ['GRAUSC', 'temperatura', 1], ['PCT', 'percentual', 1]
+  ];
+  const UN = new Map(UN_ESPEC.map(([u, g, f]) => [u, { g, f }]));
+  const RE_UN = UN_ESPEC.map(([u]) => u).sort((a, b) => b.length - a.length).join('|');
+  const NUM = '\\d+(?:[.,]\\d+)*';
+  // número escrito com ponto ou vírgula: "1.000" pode ser mil (português) ou um (inglês); guarda as leituras possíveis
+  function leiturasNumero(t) {
+    const s = String(t);
+    if (/^\d+$/.test(s)) return [+s];
+    if (/^\d{1,3}([.,])\d{3}$/.test(s)) return [+s.replace(/[.,]/, '.'), +s.replace(/[.,]/, '')];
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) return [+s.replace(/\./g, '').replace(',', '.')];
+    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return [+s.replace(/,/g, '')];
+    const v = +s.replace(',', '.');
+    return Number.isFinite(v) ? [v] : [];
+  }
+  function prepEspec(texto) {
+    return U.semAc(String(texto == null ? '' : texto)).toUpperCase()
+      .replace(/[µμ]/g, 'U').replace(/[Ω\u2126]/g, 'OHM').replace(/\bOHMS\b/g, 'OHM').replace(/\bK\s*OHM/g, 'KOHM').replace(/\bM\s*OHM/g, 'MOHM')
+      .replace(/[°º]\s*C\b/g, 'GRAUSC').replace(/\bGRAUS?\s+(CELSIUS|C)\b/g, 'GRAUSC').replace(/%|\bPOR\s+CENTO\b|\bPERCENT\b/g, 'PCT')
+      .replace(/[×*]/g, 'X');
+  }
+  function especificacoes(texto) {
+    const t = prepEspec(texto), out = new Map();
+    const guarda = (u, nums, bruto) => {
+      const d = UN.get(u); if (!d) return;
+      const g = d.f === 1 && /^(MW|MOHM)$/.test(u) ? d.g : d.g;
+      if (!out.has(g)) out.set(g, []);
+      nums.forEach(n => { const l = leiturasNumero(n).map(v => v * d.f); if (l.length) out.get(g).push({ l, bruto: bruto.trim() }); });
+    };
+    // medidas AxBxC MM
+    const reDim = new RegExp('(?<![A-Z0-9.,])(' + NUM + ')((?:\\s*X\\s*' + NUM + '){1,2})\\s*(MM|CM)(?![A-Z0-9])', 'g');
+    let m;
+    const usados = [];
+    while ((m = reDim.exec(t))) { guarda(m[3], [m[1], ...m[2].split('X').map(x => x.trim()).filter(Boolean)], m[0]); usados.push([m.index, m.index + m[0].length]); }
+    // valor ou faixa com unidade: "220 V", "100-240 VAC", "902 A 928 MHZ", "-40 ~ 85 GRAUSC"
+    const reVal = new RegExp('(?<![A-Z0-9.,])(' + NUM + ')(?:\\s*(?:-|~|\\bA\\b|\\bTO\\b|\\bATE\\b|/)\\s*(' + NUM + '))?\\s*(' + RE_UN + ')(?![A-Z0-9])', 'g');
+    while ((m = reVal.exec(t))) {
+      if (usados.some(([a, b]) => m.index >= a && m.index < b)) continue;
+      // "902 A 928": o "A" aqui é "a" (faixa), não ampère
+      if (m[3] === 'A' && /^\s*\d/.test(t.slice(reVal.lastIndex))) continue;
+      guarda(m[3], [m[1], m[2]].filter(Boolean), m[0]);
+    }
+    return out;
+  }
+  const casa = (a, b) => a.l.some(x => b.l.some(y => Math.abs(x - y) <= Math.max(Math.abs(x), Math.abs(y)) * 1e-6 + 1e-12));
+  // grandezas em que os dois textos trazem valor e nenhum valor coincide (ex.: 110 V x 220 V)
+  function especificacoesDivergentes(textoDoc, textoCat) {
+    const a = especificacoes(textoDoc), b = especificacoes(textoCat), out = [];
+    a.forEach((va, g) => { const vb = b.get(g); if (vb && vb.length && va.length && !va.some(x => vb.some(y => casa(x, y)))) out.push({ grandeza: g, doc: [...new Set(va.map(v => v.bruto))], cat: [...new Set(vb.map(v => v.bruto))] }); });
+    return out;
+  }
+  // máquinas e equipamentos: o cadastro no catálogo traz ano de fabricação ou número de série
+  const RE_MAQ = /ANO\s+(DE\s+)?FABRICACAO|NUMEROS?\s+DE\s+SERIE|N[OUº°]?\.?\s*DE\s+SERIE|SERIAL\s+(NO|NUMBER)/;
+  // rótulo seguido de valor; valor genérico ("XXXX", "AAAA A BBBB") não conta como informado
+  const CAMPOS_MAQ = [
+    ['marca', 'marca', /\b(?:MARCA|BRAND|TRADE\s*MARK)\b\s*[:：]?\s*([A-Z0-9][A-Z0-9\-.&]*)/g, /\bMARCA\s*[:：]?\s*([A-Z0-9][A-Z0-9\-.&]*)/],
+    ['modelo', 'modelo', /\b(?:MODELO|MODEL(?:\s+NO)?|TYPE)\b\.?\s*[:：]?\s*([A-Z0-9][A-Z0-9\-.\/]*)/g, /\bMODELO\s*[:：]?\s*([A-Z0-9][A-Z0-9\-.\/]*)/],
+    ['ano', 'ano de fabricação', /\b(?:ANO\s+(?:DE\s+)?FABRICACAO|YEAR\s+OF\s+(?:MANUFACTURE|MANUFACTURING|PRODUCTION)|MANUFACTURING\s+YEAR|MFG\.?\s+YEAR|FABRICADO\s+EM|MANUFACTURED\s+IN)\b[^0-9A-Z]{0,6}((?:19|20)\d{2})/g, null],
+    ['serie', 'número de série', /\b(?:S\/N|SN|SERIAL\s*(?:NO|NUMBER|NUMBERS|NOS)?|NUMEROS?\s+DE\s+SERIE|N[OUº°]?\.?\s*DE\s+SERIE)\b\.?\s*[:：#]?\s*(?:DE\s+)?([A-Z0-9][A-Z0-9\-\/]*)/g, null]
+  ];
+  const ehPlaceholder = v => /^(X{2,}|Y{2,}|Z{2,}|A{2,}|B{2,}|M{3,}|L{3,}|N{3,}|W{3,}|[A-Z])$/.test(v);
+  function camposMaquinaFaltando(descCat, descInv) {
+    const c = U.semAc(String(descCat || '')).toUpperCase(), i = U.semAc(String(descInv || '')).toUpperCase();
+    if (!RE_MAQ.test(c)) return null;
+    return CAMPOS_MAQ.filter(([, , reInv, reCat]) => {
+      reInv.lastIndex = 0; let m;
+      while ((m = reInv.exec(i))) if (!ehPlaceholder(m[1])) return false;
+      // marca ou modelo concretos do catálogo escritos na invoice, mesmo sem o rótulo
+      const v = reCat && (c.match(reCat) || [])[1];
+      return !(v && !ehPlaceholder(v) && v.length >= 3 && new RegExp('(?<![A-Z0-9])' + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Z0-9])').test(i));
+    }).map(([, nome]) => nome);
+  }
 
   /* ---------------- auxiliares ---------------- */
   const soma = (l, k) => l.reduce((s, x) => s + (x[k] == null ? 0 : x[k]), 0);
@@ -533,6 +626,14 @@
               if (inc.length) add('CAT-08', { campo: 'Descrição', encontrado: 'incompleta', esperado: inc.map(t => `${D.NOMES_TIPO[t.tipo]}: ${t.valor}`).join('; '), mensagem: `Descrição do item ${ref} na invoice não traz informações do catálogo: ${inc.map(t => t.valor).join(', ')}.`, sugestao: `Gentileza complementar a descrição do item ${ref} na invoice com: ${inc.map(t => `${D.NOMES_TIPO[t.tipo]} ${t.valor}`).join('; ')}.` });
             }
           }
+          if (o.inv && o.inv.descricao) {
+            // especificação técnica com valor diferente do catálogo para a mesma grandeza (ex.: 110 V na invoice, 220 V no catálogo)
+            const div = especificacoesDivergentes(o.inv.descricao, dc);
+            if (div.length) add('DSC-02', { documento: 'invoice', campo: 'Especificação técnica', encontrado: div.map(d => `${d.grandeza}: ${d.doc.join(', ')}`).join('; '), esperado: div.map(d => `${d.grandeza}: ${d.cat.join(', ')}`).join('; '), mensagem: `Item ${ref}: especificação técnica da invoice diferente do catálogo (produto ${q.produto.codigo}): ${div.map(d => `${d.grandeza} ${d.doc.join(', ')} na invoice e ${d.cat.join(', ')} no catálogo`).join('; ')}.`, sugestao: `Gentileza validar a especificação técnica do item ${ref}: ${div.map(d => `${d.grandeza} ${d.doc.join(', ')} na invoice e ${d.cat.join(', ')} no Catálogo de Produtos`).join('; ')}.` });
+            // máquinas e equipamentos (cadastro com ano de fabricação ou número de série): a invoice tem de trazer marca, modelo, ano e série
+            const falta = camposMaquinaFaltando(q.produto.descricao, o.inv.descricao);
+            if (falta && falta.length) add('DSC-03', { campo: 'Marca, modelo, ano e série', encontrado: `sem ${listaPt(falta)}`, esperado: 'marca, modelo, ano de fabricação e número de série', mensagem: `Item ${ref} (máquina ou equipamento, produto ${q.produto.codigo}): a invoice não traz ${listaPt(falta)}.`, sugestao: `Gentileza incluir na invoice ${listaPt(falta)} do item ${ref}; para máquinas e equipamentos essas informações são indispensáveis.` });
+          }
         }
       }
       // NCM: o catálogo é soberano (é o que vale no registro da DUIMP); cada documento é confrontado com ele
@@ -605,10 +706,27 @@
         if (cTI && !parecido(cTI)) {
           const invForaDoCatalogo = cIC && !(cIC.similaridade >= 0.25 || cIC.contencao >= 0.5);
           if (!(parecido(cTC) && invForaDoCatalogo)) add('ITM-08', { severidade: 'bloqueante', campo: 'Descrição', encontrado: `semelhança com a invoice ${Math.round(cTI.similaridade * 100)}%`, esperado: 'mesma mercadoria da invoice', mensagem: `Descrição do item ${ref} no TXT não corresponde à invoice (semelhança ${Math.round(cTI.similaridade * 100)}%).`, sugestao: `Notar que a descrição do item ${ref} no TXT não corresponde à descrição da invoice. Gentileza verificar.` });
-        } else if (cTC && !parecido(cTC)) add('ITM-08', { campo: 'Descrição', encontrado: `semelhança com o catálogo ${Math.round(cTC.similaridade * 100)}%`, esperado: 'produto do catálogo', mensagem: `Descrição do item ${ref} no TXT não corresponde ao catálogo.`, sugestao: `Notar que a descrição do item ${ref} no TXT difere do produto cadastrado no catálogo.` });
-        else if (cTI) {
+        } else if (cTI) {
           const sens = cTI.faltamEmA.filter(tokRelevante);
           if (sens.length) add('ITM-08', { campo: 'Descrição', encontrado: 'TXT sem: ' + sens.map(t => t.valor).join(', '), esperado: 'informações da invoice', mensagem: `Descrição do item ${ref} no TXT não traz informações da invoice: ${sens.map(t => t.valor).join(', ')}.`, sugestao: `Notar que a descrição do item ${ref} no TXT não traz: ${sens.map(t => `${D.NOMES_TIPO[t.tipo]} ${t.valor}`).join('; ')}.` });
+        }
+      }
+      // TXT x catálogo: a descrição que vai para a DUIMP tem de ser a do catálogo (mesmas tolerâncias da fase extra)
+      if (o.txt && o.cat && o.cat.produto) {
+        const dc = K.descricaoSemCodigo(o.cat.produto, cod);
+        const dTxt = espacos(o.txt.descricao).replace(new RegExp('^' + cod.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[-–:]\\s*', 'i'), '');
+        if (dTxt && dc) {
+          let c = compararTexto(dc, dTxt, true);
+          const corrompidoTxt = temCorrompido(o.txt.descricao);
+          if (c.nivel === 'diferente' && corrompidoTxt && compararTexto(dTxt, dc, false).nivel !== 'diferente') c = { nivel: 'variacao' };
+          o.comparacaoTxtCatalogo = c.nivel;
+          if (c.nivel === 'diferente') {
+            const lst = l => l.slice(0, 15).join(' ').replace(/\u0007/g, '?') + (l.length > 15 ? ` (+${l.length - 15} palavras)` : '');
+            const partes = [c.soCat.length ? `está no catálogo e não está no TXT: "${lst(c.soCat)}"` : '', c.soInv.length ? `está no TXT e não está no catálogo: "${lst(c.soInv)}"` : ''].filter(Boolean).join('; ');
+            add('DSC-01', { campo: 'Descrição', encontrado: dTxt, esperado: dc, mensagem: `Item ${ref}: a descrição do TXT é diferente da descrição do catálogo (produto ${o.cat.produto.codigo}). O que difere: ${partes}.${corrompidoTxt ? ' O TXT também tem caracteres corrompidos.' : ''}`, sugestao: `Gentileza ajustar a descrição do item ${ref} no TXT conforme o Catálogo de Produtos: "${dc}".` });
+          }
+          const div = especificacoesDivergentes(dTxt, dc);
+          if (div.length) add('DSC-02', { documento: 'txt', campo: 'Especificação técnica', encontrado: div.map(d => `${d.grandeza}: ${d.doc.join(', ')}`).join('; '), esperado: div.map(d => `${d.grandeza}: ${d.cat.join(', ')}`).join('; '), mensagem: `Item ${ref}: especificação técnica do TXT diferente do catálogo (produto ${o.cat.produto.codigo}): ${div.map(d => `${d.grandeza} ${d.doc.join(', ')} no TXT e ${d.cat.join(', ')} no catálogo`).join('; ')}.`, sugestao: `Gentileza validar a especificação técnica do item ${ref}: ${div.map(d => `${d.grandeza} ${d.doc.join(', ')} no TXT e ${d.cat.join(', ')} no Catálogo de Produtos`).join('; ')}.` });
         }
       }
       if (o.rel && o.cat && o.cat.produto) {
@@ -677,6 +795,61 @@
     return { referencia: ref, moeda, documentos: docs, linhas };
   }
 
+  /* ---------------- tópicos: a mesma verificação em vários itens vira uma ocorrência só ---------------- */
+  // o problema em poucas palavras, para o título do tópico (o título da regra diz o que se espera, não o que falhou)
+  const PROBLEMA = {
+    'ITM-01': 'Item ausente em parte dos documentos', 'ITM-02': 'NCM divergente entre os documentos e o catálogo', 'ITM-03': 'Quantidade divergente',
+    'ITM-04': 'Preço unitário ou valor divergente', 'ITM-05': 'Peso líquido divergente', 'ITM-06': 'Pedido (PO) divergente', 'ITM-07': 'Unidade de medida divergente',
+    'ITM-08': 'Descrição do TXT com problema', 'ITM-09': 'Descrição do relatório diferente do catálogo', 'ITM-10': 'País de origem divergente', 'ITM-11': 'Fabricante divergente',
+    'CAT-01': 'Produto não cadastrado no catálogo', 'CAT-02': 'Produto sem cadastro ativo no catálogo', 'CAT-03': 'Mais de um produto ativo para o mesmo código',
+    'CAT-05': 'Descrição do catálogo com campos genéricos', 'CAT-06': 'Informação da invoice ausente no catálogo', 'CAT-07': 'Descrição da invoice não corresponde ao produto do catálogo',
+    'CAT-08': 'Informação do catálogo ausente na invoice', 'ICA-00': 'Item da invoice sem código interno', 'ICA-01': 'NCM da invoice diferente do catálogo',
+    'ICA-02': 'Descrição da invoice diferente do catálogo', 'ICA-03': 'Fabricante da invoice sem vínculo com o produto no catálogo', 'ICA-04': 'Produto sem fabricante vinculado no catálogo',
+    'ICA-05': 'Descrição do catálogo com caracteres corrompidos', 'FLX-01': 'Código interno sem produto ativo no catálogo', 'FLX-02': 'Produto antigo no Flexus',
+    'FLX-03': 'Versão do produto diferente da mais nova', 'FLX-04': 'NCM diferente do catálogo', 'FLX-05': 'Mais de um produto ativo para o mesmo código',
+    'DIF-01': 'Item ausente na planilha de diferimento', 'DIF-02': 'Campo não informado na planilha de diferimento', 'DIF-03': 'Diferimento diferente de 100%',
+    'DIF-05': 'Descrição resumida diferente do catálogo', 'DIF-06': 'Ex-tarifário diferente do TXT', 'DIF-07': 'Linha da planilha sem item no processo ou repetida',
+    'INV-04': 'Item sem descrição', 'INV-09': 'Preço unitário ou total do item com problema', 'PKL-02': 'Item do packing list diferente da invoice',
+    'DSC-01': 'Descrição do TXT diferente da do catálogo', 'DSC-02': 'Especificação técnica diferente do catálogo', 'DSC-03': 'Máquina ou equipamento sem marca, modelo, ano ou série na invoice'
+  };
+  const PEDIDO_TOPICO = {
+    'ITM-02': 'Gentileza confirmar a NCM correta de cada item; o comparativo das NCMs de cada documento e do catálogo está na planilha anexa.',
+    'DIF-03': 'Gentileza confirmar o percentual de diferimento de cada item na planilha de validação (o esperado é 100%; 0% significa recolhimento do ICMS).',
+    'DSC-01': 'Gentileza ajustar a descrição desses itens no TXT conforme o Catálogo de Produtos; o comparativo está na planilha anexa.',
+    'DSC-02': 'Gentileza validar as especificações técnicas desses itens; o comparativo está na planilha anexa.',
+    'DSC-03': 'Gentileza incluir na invoice marca, modelo, ano de fabricação e número de série desses itens.'
+  };
+  const CURTO = new Set(['ITM-03', 'ITM-07', 'DIF-03', 'FLX-03', 'ICA-01', 'FLX-04']);
+  function agruparTopicos(lista) {
+    const ordem = [], grupos = new Map();
+    lista.forEach(a => {
+      if (!a.item) { ordem.push(a); return; }
+      const doc = a.regra === 'ITM-02' ? 'catalogo' : a.documento;
+      const k = [a.regra, doc, a.regra === 'ITM-02' ? 'NCM' : (a.campo || ''), a.severidade, a.pedido, a.interna ? 'i' : ''].join('|');
+      let g = grupos.get(k);
+      if (!g) { g = { k, doc, l: [] }; grupos.set(k, g); ordem.push(g); }
+      g.l.push(a);
+    });
+    return ordem.map(x => {
+      if (!x.l) return x;
+      if (x.l.length === 1) return x.l[0];
+      const a0 = x.l[0], n = x.l.length;
+      const campo = a0.regra === 'ITM-02' ? 'NCM' : a0.campo;
+      const prob = (PROBLEMA[a0.regra] || a0.titulo || a0.regra) + (a0.regra === 'DIF-02' && campo ? ` (${campo.toLowerCase()})` : '');
+      const rot = a => CURTO.has(a.regra) && a.encontrado != null && String(a.encontrado).length <= 16 ? `${a.item} (${a.encontrado})` : a.item;
+      const codigos = x.l.map(rot).join(', ');
+      const pede = PEDIDO_TOPICO[a0.regra] || (a0.pedido === 'validar' ? 'Gentileza validar a informação de cada item.' : 'Gentileza ajustar os itens listados.');
+      return Object.assign({}, a0, {
+        documento: x.doc, item: null, campo, encontrado: `${n} itens`, esperado: null,
+        mensagem: `${prob} em ${n} itens.`,
+        sugestao: `${prob} em ${n} itens: ${codigos}. ${pede}`,
+        detalhes: { itens: x.l.map(a => ({ item: a.item, documento: a.documento, campo: a.campo, encontrado: a.encontrado, esperado: a.esperado, mensagem: a.mensagem })) },
+        incluirPdf: x.l.some(a => a.incluirPdf), chave: 'T|' + x.k
+      });
+    });
+  }
+  const ordenarAchados = l => { const o = Object.fromEntries(SECOES.map(([k], i) => [k, i])); return l.sort((a, b) => (o[a.documento] - o[b.documento]) || (PESO_SEV[b.severidade] - PESO_SEV[a.severidade]) || String(a.item || '').localeCompare(String(b.item || ''), 'pt', { numeric: true })); };
+
   /* ---------------- análise ---------------- */
   function analisar(entrada) {
     const fase = entrada.fase === F3 ? F3 : entrada.fase === F2 ? F2 : entrada.fase === FX ? FX : F1;
@@ -704,7 +877,8 @@
       const limpa = v => v && Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'linhas'));
       return { codigo: o.codigo, ncmCatalogo: o.ncmCatalogo || null, status: sev === 3 ? 'bloqueante' : sev === 2 ? 'alerta' : sev === 1 ? 'info' : 'ok', invoice: limpa(o.inv), packing: o.pkl, txt: limpa(o.txt), relatorio: limpa(o.rel), diferimento: o.dif || null, catalogo: o.cat, comparacaoFatura: o.comparacaoFatura || null, comparacaoTxt: o.comparacaoTxt || null, achados: meus.map(a => a.id) };
     });
-    const cont = s => achados.filter(a => a.severidade === s).length;
+    const topicos = ordenarAchados(agruparTopicos(achados));
+    const cont = s => topicos.filter(a => a.severidade === s).length;
     const presentes = Object.entries({ invoice: x.inv, packing: x.pkl, bl: x.bl, txt: x.txt, relatorio: x.rel, diferimento: x.dif }).filter(([, v]) => v).map(([k]) => k);
     return {
       versaoMotor: VERSAO_MOTOR, fase, geradoEm: new Date().toISOString(),
@@ -717,7 +891,7 @@
         diferimento: x.dif ? { aba: x.dif.aba, linhas: x.dif.itens.length } : null,
         relatorio: x.rel ? { refAgil: x.rel.cab.refAgil, refCliente: x.rel.cab.refCliente, moeda: x.rel.cab.moeda, taxaMoeda: x.rel.cab.taxaMoeda, taxaUsd: x.rel.cab.taxaUsd, totais: x.rel.totais, linhas: x.rel.itens.length } : null
       },
-      achados, itens, totais: x.totais
+      achados: topicos, itens, totais: x.totais
     };
   }
 
@@ -916,12 +1090,13 @@
       const sev = meus.reduce((m, a) => Math.max(m, PESO_SEV[a.severidade]), 0);
       o.status = sev === 3 ? 'bloqueante' : sev === 2 ? 'alerta' : sev === 1 ? 'info' : 'ok';
     });
-    const cont = s => achados.filter(a => a.severidade === s).length;
+    const topicos = ordenarAchados(agruparTopicos(achados));
+    const cont = s => topicos.filter(a => a.severidade === s).length;
     return {
       versaoMotor: VERSAO_MOTOR, fase: F2, geradoEm: new Date().toISOString(),
       resumo: { bloqueantes: cont('bloqueante'), alertas: cont('alerta'), infos: cont('info'), itens: itens.length, itensComPendencia: itens.filter(i => i.status === 'bloqueante' || i.status === 'alerta').length, documentos: inv ? ['invoice', 'catalogo'] : [], catalogo: cat ? cat.meta : null, fabricantes: fab ? { arquivos: fab.arquivos, operadores: (fab.operadores || []).length, vinculos: (fab.vinculos || []).length, carregadoEm: fab.carregadoEm || null } : null },
       documentos: { invoice: inv ? { numero: inv.cab.numero, data: inv.cab.data, moeda: inv.cab.moeda, exportador: inv.cab.exportador && inv.cab.exportador.nome, ipRef: inv.cab.ipRef, itens: inv.itens.length } : null },
-      achados, itens, totais: null
+      achados: topicos, itens, totais: null
     };
   }
 
@@ -967,12 +1142,13 @@
     const ordemDoc = Object.fromEntries(SECOES.map(([k], i) => [k, i]));
     const achados = A.lista.sort((a, b) => (ordemDoc[a.documento] - ordemDoc[b.documento]) || (PESO_SEV[b.severidade] - PESO_SEV[a.severidade]) || String(a.item || '').localeCompare(String(b.item || ''), 'pt', { numeric: true }));
     itens.forEach(o => { const sev = achados.filter(a => a.item === o.ref).reduce((m, a) => Math.max(m, PESO_SEV[a.severidade]), 0); o.status = sev === 3 ? 'bloqueante' : sev === 2 ? 'alerta' : sev === 1 ? 'info' : 'ok'; });
-    const cont = s => achados.filter(a => a.severidade === s).length;
+    const topicos = ordenarAchados(agruparTopicos(achados));
+    const cont = s => topicos.filter(a => a.severidade === s).length;
     return {
       versaoMotor: VERSAO_MOTOR, fase: FX, geradoEm: new Date().toISOString(),
       resumo: { bloqueantes: cont('bloqueante'), alertas: cont('alerta'), infos: cont('info'), itens: itens.length, itensComPendencia: itens.filter(i => i.status === 'bloqueante' || i.status === 'alerta').length, documentos: fx ? ['flexus', 'catalogo'] : [], catalogo: cat ? cat.meta : null },
       documentos: { flexus: fx ? { arquivo: fx.arquivo || null, itens: fx.itens.length, processos: (fx.processos || []).join(', ') } : null },
-      achados, itens, totais: null
+      achados: topicos, itens, totais: null
     };
   }
 
@@ -1000,6 +1176,6 @@
   const baseDe = o => { const b = String((o && (o.base || o.base_legal)) || '').trim(); return !b || /^(Controle interno|Conferência)/i.test(b) ? POP : b; };
 
   REGRAS.forEach(r => { r.interna = INTERNAS.has(r.codigo) || r.documento === 'relatorio'; });
-  C.regras = { compararTexto, tokensCanonicos, REGRAS, MAPA, DOCS, COM_ARTIGO, SECOES, ACOES, PESO_SEV, VERSAO_MOTOR, POP, LIM, limValor, analisar, montarParecer, pedidoDe, baseDe, fmtCnpj, incluirPorPadrao, fecha: (t, ult) => String(t).replace(/[;.:\s]+$/, '') + (ult ? '.' : ';') };
+  C.regras = { compararTexto, tokensCanonicos, agruparTopicos, PROBLEMA, especificacoes, especificacoesDivergentes, camposMaquinaFaltando, REGRAS, MAPA, DOCS, COM_ARTIGO, SECOES, ACOES, PESO_SEV, VERSAO_MOTOR, POP, LIM, limValor, analisar, montarParecer, pedidoDe, baseDe, fmtCnpj, incluirPorPadrao, fecha: (t, ult) => String(t).replace(/[;.:\s]+$/, '') + (ult ? '.' : ';') };
   C.analisar = analisar;
 })(typeof self !== 'undefined' ? self : this);

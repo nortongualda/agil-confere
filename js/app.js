@@ -7,8 +7,11 @@
   const sb = window.supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'agil-confere-auth' } });
   window.AGIL_SB = sb;
   const SEM_CI = '(sem código interno)';
-  const FASES = { pre_alerta: 'Pré-alerta', invoice_catalogo: 'Invoice x Catálogo', pre_registro: 'Pré-registro', flexus: 'Double Check Flexus', nf_entrada: 'NF de entrada' };
-  const FASE_TITULO = { pre_alerta: 'Fase 1 · Pré-alerta', invoice_catalogo: 'Fase 2 · Invoice x Catálogo', pre_registro: 'Fase 3 · Pré-registro', flexus: 'Fase 4 · Double Check Flexus', nf_entrada: 'Fase 5 · NF de entrada' };
+  const FASES = { pre_alerta: 'Pré-alerta', pre_registro: 'Pré-registro', flexus: 'Double Check Flexus', nf_entrada: 'NF de entrada', invoice_catalogo: 'Extra · Descrições' };
+  // número de cada fase (a de descrições, invoice x catálogo, é extra) e nome curto para as abas
+  const FASE_NUM = { pre_alerta: 'Fase 1', pre_registro: 'Fase 2', flexus: 'Fase 3', nf_entrada: 'Fase 4', invoice_catalogo: 'Fase Extra' };
+  const FASE_CURTA = Object.assign({}, FASES, { invoice_catalogo: 'Descrições' });
+  const FASE_TITULO = Object.fromEntries(Object.keys(FASES).map(k => [k, FASE_NUM[k] + ' · ' + FASE_CURTA[k]]));
   const TIPOS = { invoice_packing: 'Invoice + Packing List', invoice: 'Invoice', packing: 'Packing List', bl: 'Draft HBL', txt: 'TXT (TOTVS)', relatorio: 'Relatório de itens', diferimento: 'Planilha de diferimento de ICMS', ce: 'CE Mercante', outro: 'Outro', txt_nf: 'TXT da NF de entrada', txt_nf_corrigido: 'TXT da NF corrigido', duimp: 'Extrato da DUIMP', espelho_nf: 'Espelho da NF', flexus: 'Itens da DUIMP (Flexus)' };
   const SEV_NOME = { bloqueante: 'Bloqueante', alerta: 'Alerta', info: 'Informativo' };
   const DOCS_ACAO = ['Invoice', 'Packing List', 'HBL', 'CE Mercante', 'TXT', 'Relatório de itens', 'Catálogo de Produtos', 'Outro'];
@@ -265,7 +268,7 @@
     als.forEach(a => nal.set(a.processo_id, (nal.get(a.processo_id) || 0) + 1));
     const mes = new Date(); mes.setDate(1); mes.setHours(0, 0, 0, 0);
     const abertos = procs.filter(p => p.status === 'aberto');
-    view().innerHTML = `<div class="top"><div><div class="eb">Ágil Confere</div><h1 class="tt">Processos <span>Eletra</span></h1><div class="sub">Verificação documental dos embarques: pré-alerta (fase 1) e conferência para registro (fase 3).</div></div>
+    view().innerHTML = `<div class="top"><div><div class="eb">Ágil Confere</div><h1 class="tt">Processos <span>Eletra</span></h1><div class="sub">Verificação documental dos embarques, do pré-alerta à NF de entrada.</div></div>
       <div class="acts"><button class="bt" id="bNova">+ Nova análise</button></div></div>
       <div class="kpis"><div class="kpi"><b>${abertos.length}</b><span>Processos em aberto</span></div><div class="kpi"><b>${anals.filter(a => new Date(a.criado_em) >= mes).length}</b><span>Análises no mês</span></div>
       <div class="kpi"><b>${ocs.filter(o => o.severidade === 'bloqueante').length}</b><span>Ocorrências bloqueantes em aberto</span></div><div class="kpi"><b>${als.length}</b><span>Alertas de catálogo em aberto</span></div></div>
@@ -302,7 +305,7 @@
     ]);
     const ult3 = anals.find(a => a.fase === 'pre_registro');
     const pronto = ult3 && ult3.decisao === 'seguir' && !ocs.some(o => o.severidade === 'bloqueante');
-    const ORDEM = ['pre_alerta', 'invoice_catalogo', 'pre_registro', 'flexus', 'nf_entrada'];
+    const ORDEM = ['pre_alerta', 'pre_registro', 'flexus', 'nf_entrada', 'invoice_catalogo'];
     const DESC = { pre_alerta: 'Invoice, packing list e BL recebidos do cliente.', invoice_catalogo: 'Invoice contra o Catálogo de Produtos: NCM, descrição e fabricante de cada item.', pre_registro: 'TXT do TOTVS, invoice e/ou packing list finais e planilha de validação do diferimento de ICMS.', flexus: 'Itens da DUIMP no Flexus contra o Catálogo de Produtos vigente: produto e versão mais nova e NCM. Conferência interna.', nf_entrada: 'TXT da NF de entrada gerado pelo nosso sistema, contra a DUIMP, a invoice e o espelho da NF. Gera o TXT corrigido.' };
     const ANEXOS = { pre_alerta: 'invoice, packing list e BL', invoice_catalogo: 'a invoice (em português)', pre_registro: 'TXT do TOTVS, invoice e/ou packing list finais e planilha de diferimento', flexus: 'o arquivo de itens da DUIMP exportado do Flexus (CSV ou Excel)', nf_entrada: 'TXT da NF, extrato da DUIMP, espelho da NF e invoice' };
     const porFase = Object.fromEntries(ORDEM.map(fz => [fz, anals.filter(a => a.fase === fz)]));
@@ -326,7 +329,7 @@
         <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2 style="margin:0">Documentos desta fase</h2><button class="bt2" data-novos="${fz}">+ Anexar documentos</button></div><div style="height:12px"></div>${dl.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Tipo</th><th>Arquivo</th><th>Enviado por</th><th>Data</th><th>Usado em</th><th></th></tr></thead><tbody>${dl.map(linhaDoc).join('')}</tbody></table></div>` : `<div class="empty">Nenhum documento nesta fase. Use "+ Anexar documentos" para enviar ${ANEXOS[fz]}.</div>`}</div>
         <div class="card"><h2>Histórico de ${nf ? 'validações' : 'análises'} desta fase</h2>${l.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nº</th><th>Data</th><th>Analista</th><th>Resultado</th><th>Decisão</th><th>${nf || fz === 'flexus' ? '' : 'PDF para o cliente'}</th></tr></thead><tbody>${l.map(a => `<tr class="cl" data-a="${a.id}"><td><b>${a.numero}</b></td><td>${dataHora(a.criado_em)}</td><td>${esc(a.analista_nome)}</td><td>${chipsResumo(a.resumo)}</td><td>${decisaoTxt(a)}</td><td style="white-space:nowrap">${nf || fz === 'flexus' ? (fz === 'flexus' ? '<span class="sm mut">interno</span>' : '') : `<button class="bt3" data-gpdf="${a.id}" title="Montar o PDF para o cliente">${a.pdf_path ? 'refazer' : 'gerar'}</button>${a.pdf_path ? ` <button class="bt3" data-pdf="${esc(a.pdf_path)}">baixar</button>` : ''}`}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">Nenhuma ${nf ? 'validação' : 'análise'} nesta fase.</div>`}</div>`;
     };
-    const abas = () => ORDEM.map((fz, n) => { const u = porFase[fz][0]; return `<button class="fz${fz === fase ? ' on' : ''}" data-fase="${fz}"><span class="fzn">Fase ${n + 1}</span><b>${FASES[fz]}</b><span class="fzs">${u ? chipsResumo(u.resumo) : '<span class="sm mut">não analisada</span>'}</span><span class="sm mut">${porFase[fz].length ? porFase[fz].length + (fz === 'nf_entrada' ? ' validação(ões)' : ' análise(s)') : ''}</span></button>`; }).join('');
+    const abas = () => ORDEM.map((fz, n) => { const u = porFase[fz][0]; return `<button class="fz${fz === fase ? ' on' : ''}" data-fase="${fz}"><span class="fzn">${FASE_NUM[fz]}</span><b>${FASE_CURTA[fz]}</b><span class="fzs">${u ? chipsResumo(u.resumo) : '<span class="sm mut">não analisada</span>'}</span><span class="sm mut">${porFase[fz].length ? porFase[fz].length + (fz === 'nf_entrada' ? ' validação(ões)' : ' análise(s)') : ''}</span></button>`; }).join('');
     view().innerHTML = `${voltarBtn('painel')}<div class="top"><div><div class="eb">Processo</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
       <div class="sub">${esc(p.invoice ? 'Invoice ' + p.invoice : 'Invoice ainda não lida')} · ${esc(p.exportador || IMP.nome)} · <span class="badge st-${p.status}">${p.status === 'aberto' ? 'Em aberto' : p.status === 'registrado' ? 'Registrado' + (p.duimp ? ' · ' + p.duimp : '') : 'Cancelado'}</span> ${pronto ? '<span class="badge sev-ok">Pronto para registro</span>' : ''}</div></div>
       <div class="acts"><button class="bt2" id="bEdit">Editar referências</button>${p.status === 'aberto' ? '<button class="bt2" id="bReg">Marcar como registrado</button>' : '<button class="bt2" id="bReab">Reabrir</button>'}${EU.papel === 'master' ? '<button class="bt2" id="bExcl" style="color:var(--err)">Excluir processo</button>' : ''}</div></div>
@@ -662,10 +665,10 @@
       <div class="row r3"><div><label class="f">Processo existente</label><select class="in" id="nProc"><option value="">+ Novo processo</option>${procs.map(p => `<option value="${p.id}" ${p.id === procId ? 'selected' : ''}>IP ${esc(p.ref_cliente)}${p.ref_agil ? ' · ' + esc(p.ref_agil) : ''}${p.status !== 'aberto' ? ' (' + p.status + ')' : ''}</option>`).join('')}</select></div>
       <div class="novo"><label class="f">Ref. cliente (IP) *</label><input class="in" id="nRc" placeholder="026B/2026"></div><div class="novo"><label class="f">Ref. Ágil</label><input class="in" id="nRa" placeholder="AGIM4407-26"></div></div></div>
       <div class="card"><h2><span class="n">2</span>Fase</h2><div class="fase">
-      <label class="on"><input type="radio" name="fase" value="pre_alerta" checked><b>Pré-alerta (fase 1)</b><small>Invoice, packing list e BL recebidos do cliente: exigências do Regulamento Aduaneiro, conferência entre os documentos e situação de cada item no catálogo.</small></label>
-      <label><input type="radio" name="fase" value="invoice_catalogo"><b>Invoice x Catálogo (fase 2)</b><small>Só a invoice: cada item contra o Catálogo de Produtos vigente (NCM, descrição e fabricante vinculado). Aponta qualquer diferença, inclusive de acento, pontuação ou maiúsculas.</small></label>
-      <label><input type="radio" name="fase" value="flexus"><b>Double Check Flexus (fase 4)</b><small>Itens da DUIMP exportados do Flexus contra o Catálogo de Produtos vigente: produto e versão mais nova do catálogo e NCM. Conferência interna, sem PDF para o cliente.</small></label>
-      <label><input type="radio" name="fase" value="pre_registro"><b>Pré-registro (fase 3)</b><small>TXT do TOTVS, invoice e/ou packing list finais e validação do diferimento de ICMS: conciliação item a item (NCM, quantidades, valores, pesos, descrições) contra o catálogo vigente.</small></label></div></div>
+      <label class="on"><input type="radio" name="fase" value="pre_alerta" checked><b>Fase 1 · Pré-alerta</b><small>Invoice, packing list e BL recebidos do cliente: exigências do Regulamento Aduaneiro, conferência entre os documentos e situação de cada item no catálogo.</small></label>
+      <label><input type="radio" name="fase" value="pre_registro"><b>Fase 2 · Pré-registro</b><small>TXT do TOTVS, invoice e/ou packing list finais e validação do diferimento de ICMS: conciliação item a item (NCM, quantidades, valores, pesos, descrições) contra o catálogo vigente.</small></label></div></div>
+      <label><input type="radio" name="fase" value="flexus"><b>Fase 3 · Double Check Flexus</b><small>Itens da DUIMP exportados do Flexus contra o Catálogo de Produtos vigente: produto e versão mais nova do catálogo e NCM. Conferência interna, sem PDF para o cliente.</small></label>
+      <label><input type="radio" name="fase" value="invoice_catalogo"><b>Fase Extra · Descrições</b><small>Só a invoice: cada item contra o Catálogo de Produtos vigente (NCM, descrição e fabricante vinculado). Aponta qualquer diferença, inclusive de acento, pontuação ou maiúsculas.</small></label>
       <div class="card"><h2><span class="n">3</span>Documentos</h2><p class="cs">Arraste os arquivos em qualquer quadro; o sistema reconhece o tipo pelo conteúdo.</p><div class="drops" id="drops"></div>
       <div class="prog" id="catInfo"></div></div>
       <div class="acts"><button class="bt" id="bRodar">Rodar análise</button><span class="prog" id="prog"></span></div>`;
@@ -753,6 +756,12 @@
     });
     return out;
   }
+  // assinatura de cada divergência de uma ocorrência (do tópico, uma por item), para herdar a decisão na reanálise
+  const assinaturas = o => {
+    const v = x => x == null ? '' : String(x);
+    if (o.detalhes && o.detalhes.itens && o.detalhes.itens.length) return o.detalhes.itens.map(d => [o.regra, v(d.documento), v(d.campo), v(d.item), v(d.encontrado), v(d.esperado)].join('\u0001'));
+    return [[o.regra, v(o.documento), v(o.campo), v(o.item), v(o.encontrado), v(o.esperado)].join('\u0001')];
+  };
   async function gravarAnalise(proc, fase, docs, usados, passo, leituras) {
     passo('Conferindo documentos…');
     await carregarRegras();
@@ -778,20 +787,35 @@
         const ciCat = q && q.produto ? (q.produto.codigosInterno.find(c => U.normCod(c) === U.normCod(o.codigo)) || o.codigo) : o.codigo;
         return { analise_id: an.id, processo_id: proc.id, codigo_interno: ciCat, ncm_documento: (o.txt && o.txt.ncms && o.txt.ncms[0]) || (o.invoice && o.invoice.ncms && o.invoice.ncms[0]) || null, ncm_catalogo: q && q.produto ? q.produto.ncm : null, produto_codigo: q && q.produto ? q.produto.codigo : null, produto_versao: q && q.produto ? q.produto.versao : null, produto_assinatura: q ? q.ativos.map(p => p.assinatura).sort().join(';') : null, status: o.status };
       });
-      const unicos = [...new Map(itens.map(x => [U.normCod(x.codigo_interno), x])).values()];
+      const unicos = [...new Map(itens.map(x => [U.normCod(x.codigo_interno), Object.assign(x, { obs_cliente: null })])).values()];
+      // observação do cliente (planilha devolvida) acompanha o item na reanálise da mesma fase
+      const antA = (await dados(sb.from('confere_analises').select('id,criado_em').eq('processo_id', proc.id).eq('fase', fase))).filter(x => x.id !== an.id).sort((x, y) => new Date(y.criado_em) - new Date(x.criado_em));
+      if (antA.length) {
+        const ordA = new Map(antA.map((x, i) => [x.id, i])), mObs = new Map();
+        (await todos(() => sb.from('confere_analise_itens').select('analise_id,codigo_interno,obs_cliente').in('analise_id', antA.map(x => x.id)))).filter(x => x.obs_cliente)
+          .sort((x, y) => ordA.get(x.analise_id) - ordA.get(y.analise_id)).forEach(x => { const k = U.normCod(x.codigo_interno); if (!mObs.has(k)) mObs.set(k, x.obs_cliente); });
+        unicos.forEach(x => { const o = mObs.get(U.normCod(x.codigo_interno)); if (o) x.obs_cliente = o; });
+      }
       for (let k = 0; k < unicos.length; k += 500) await dados(sb.from('confere_analise_itens').insert(unicos.slice(k, k + 500)));
-      const ocs = resultado.achados.map(a => ({ analise_id: an.id, processo_id: proc.id, chave: a.chave, regra: a.regra, titulo: a.titulo, severidade: a.severidade, documento: a.documento, campo: a.campo, item: a.item, encontrado: a.encontrado == null ? null : String(a.encontrado), esperado: a.esperado == null ? null : String(a.esperado), mensagem: a.mensagem, sugestao: a.sugestao, texto_pdf: a.sugestao, base_legal: a.base, interna: !!a.interna, incluir_pdf: !!a.incluirPdf, acao: null, acao_documento: a.acaoDocumento || null, status: 'aberta', decisao: null, nota: null, tratado_por: null, tratado_em: null }));
+      const ocs = resultado.achados.map(a => ({ analise_id: an.id, processo_id: proc.id, chave: a.chave, regra: a.regra, titulo: a.titulo, severidade: a.severidade, documento: a.documento, campo: a.campo, item: a.item, encontrado: a.encontrado == null ? null : String(a.encontrado), esperado: a.esperado == null ? null : String(a.esperado), mensagem: a.mensagem, sugestao: a.sugestao, texto_pdf: a.sugestao, base_legal: a.base, interna: !!a.interna, incluir_pdf: !!a.incluirPdf, acao: null, acao_documento: a.acaoDocumento || null, status: 'aberta', decisao: null, nota: null, tratado_por: null, tratado_em: null, detalhes: a.detalhes || null, resposta_cliente: null }));
       // a decisão tomada numa análise anterior da mesma fase acompanha a divergência enquanto ela for a mesma
-      // (mesma regra, documento, item, campo, valor encontrado e valor esperado); se algo mudou, volta sem decisão
+      // (mesma regra, documento, item, campo, valor encontrado e valor esperado). Num tópico com vários itens, vale
+      // quando todos os itens de hoje já tinham a mesma decisão antes (item corrigido sai do tópico, item novo pede nova decisão)
       const antIds = (await dados(sb.from('confere_analises').select('id').eq('processo_id', proc.id).eq('fase', fase))).map(x => x.id).filter(x => x !== an.id);
       if (antIds.length && ocs.length) {
-        const ants = (await todos(() => sb.from('confere_ocorrencias').select('chave,esperado,decisao,acao,acao_documento,nota,tratado_por,tratado_em').in('analise_id', antIds)))
-          .filter(o => o.decisao && o.chave).sort((x, y) => new Date(y.tratado_em || 0) - new Date(x.tratado_em || 0));
-        const mapa = new Map();
-        ants.forEach(o => { const k = o.chave + '\u0001' + (o.esperado || ''); if (!mapa.has(k)) mapa.set(k, o); });
+        const todas = await todos(() => sb.from('confere_ocorrencias').select('regra,documento,campo,item,encontrado,esperado,detalhes,decisao,acao,acao_documento,nota,tratado_por,tratado_em,resposta_cliente,criado_em').in('analise_id', antIds));
+        const ants = todas.filter(o => o.decisao).sort((x, y) => new Date(y.tratado_em || 0) - new Date(x.tratado_em || 0));
+        const mapa = new Map(), mResp = new Map();
+        ants.forEach(o => assinaturas(o).forEach(k => { if (!mapa.has(k)) mapa.set(k, o); }));
+        todas.filter(o => o.resposta_cliente).sort((x, y) => new Date(y.criado_em || 0) - new Date(x.criado_em || 0)).forEach(o => assinaturas(o).forEach(k => { if (!mResp.has(k)) mResp.set(k, o.resposta_cliente); }));
         ocs.forEach(o => {
-          const d = mapa.get(o.chave + '\u0001' + (o.esperado || ''));
-          if (d) Object.assign(o, { decisao: d.decisao, status: 'tratada', acao: d.acao || null, acao_documento: d.acao_documento || o.acao_documento, nota: d.nota || null, tratado_por: d.tratado_por, tratado_em: d.tratado_em });
+          const sig = assinaturas(o);
+          const rs = sig.map(k => mResp.get(k));
+          if (rs.length && rs.every(x => x && x === rs[0])) o.resposta_cliente = rs[0];
+          const ds = sig.map(k => mapa.get(k));
+          if (!ds.length || ds.some(d => !d) || ds.some(d => d.decisao !== ds[0].decisao)) return;
+          const d = ds[0];
+          Object.assign(o, { decisao: d.decisao, status: 'tratada', acao: d.acao || null, acao_documento: d.acao_documento || o.acao_documento, nota: d.nota || null, tratado_por: d.tratado_por, tratado_em: d.tratado_em });
         });
       }
       for (let k = 0; k < ocs.length; k += 500) await dados(sb.from('confere_ocorrencias').insert(ocs.slice(k, k + 500)));
@@ -862,7 +886,7 @@
       }
       if (S.fase === 'pre_alerta' && !docs.invoice && !docs.packing && !docs.bl) throw new Error('Envie ao menos a invoice, o packing list ou o draft do HBL.');
       if (S.fase === 'pre_registro' && !docs.txt) throw new Error('Na fase de pré-registro o TXT do TOTVS é obrigatório.');
-      if (S.fase === 'invoice_catalogo' && !docs.invoice) throw new Error('Na fase Invoice x Catálogo a invoice é obrigatória.');
+      if (S.fase === 'invoice_catalogo' && !docs.invoice) throw new Error('Na Fase Extra · Descrições a invoice é obrigatória.');
       if (S.fase === 'flexus' && !docs.flexus) throw new Error('Na fase Double Check Flexus envie o arquivo de itens da DUIMP exportado do Flexus (CSV ou Excel).');
       if (S.fase === 'flexus' && docs.flexus.processos && docs.flexus.processos.length && !docs.flexus.processos.some(r => U.alnum(r) === U.alnum(refCliente))) throw new Error(`O arquivo do Flexus é do processo ${docs.flexus.processos.join(', ')} e você está no processo IP ${refCliente}.`);
       if (!CAT) throw new Error('Carregue o catálogo de produtos (JSON do Portal Único) antes de rodar: sem ele os itens não são confrontados com o catálogo. Menu Catálogo de produtos.');
@@ -917,12 +941,38 @@
     if (m.size < 2 && !marcados.size) return '';
     return `<div class="tipos"><span class="sm mut">Tipo de verificação:</span>${[...m.entries()].sort((a, b) => a[1].t.localeCompare(b[1].t, 'pt')).map(([k, v]) => `<button class="chip${marcados.has(k) ? ' on' : ''}" data-tipo="${esc(k)}">${esc(v.t)} <span>${v.n}</span></button>`).join('')}${marcados.size ? '<button class="bt3" data-tipo="">limpar</button>' : ''}</div>`;
   }
-  function cartaoOcorrencia(o, extra, fase) {
+  // tópico (a mesma verificação em vários itens): a lista dos itens fica recolhida dentro da ocorrência
+  const refItem = v => { const t = String(v || ''); return t.startsWith('nº ') ? '#' + t.slice(3) : t; };
+  function tabelaTopico(o, fase, ctx) {
+    const l = (o.detalhes && o.detalhes.itens) || [];
+    if (!l.length) return '';
     const [rE, rS] = rotulosOc(fase);
-    const vv = [o.campo ? `<span>Campo: <b>${esc(o.campo)}</b></span>` : '', o.item ? `<span>Item: <b class="mono">${esc(o.item)}</b></span>` : '', o.encontrado ? `<span>${rE}: <b>${esc(o.encontrado)}</b></span>` : '', o.esperado ? `<span>${rS}: <b>${esc(o.esperado)}</b></span>` : ''].join('');
+    const corta = (v, n) => { const t = v == null ? '' : String(v); return t.length > n ? `<span title="${esc(t)}">${esc(t.slice(0, n))}…</span>` : esc(t); };
+    const obs = ctx && ctx.obs ? ctx.obs : null;
+    const temObs = obs && l.some(d => obs.get(U.normCod(refItem(d.item))));
+    const colObs = d => temObs ? `<td class="sm">${esc(obs.get(U.normCod(refItem(d.item))) || '')}</td>` : '';
+    let cab, corpo;
+    const itens = ctx && ctx.itens ? new Map(ctx.itens.map(i => [U.normCod(i.codigo), i])) : null;
+    if (o.regra === 'ITM-02' && itens) {
+      // NCM: o comparativo de cada documento com o catálogo, como na aba Itens
+      const docs = [['invoice', 'Invoice'], ['packing', 'Packing list'], ['txt', 'TXT'], ['diferimento', 'Planilha ICMS']].filter(([k]) => l.some(d => { const it = itens.get(U.normCod(refItem(d.item))); return it && it[k] && it[k].ncms && it[k].ncms.length; }));
+      cab = `<th>Item</th><th>NCM catálogo</th>${docs.map(([, t]) => `<th>NCM ${t}</th>`).join('')}`;
+      corpo = l.map(d => { const it = itens.get(U.normCod(refItem(d.item))) || {}; const nc = it.ncmCatalogo || (it.catalogo && it.catalogo.produto && it.catalogo.produto.ncm) || null; return `<tr class="cl" data-item="${esc(d.item)}"><td class="mono"><b>${esc(d.item)}</b></td><td class="mono">${nc ? U.fmtNcm(nc) : '—'}</td>${docs.map(([k]) => { const ns = (it[k] && it[k].ncms) || []; return `<td class="mono ${nc && ns.some(n => n !== nc) ? 'cel-blq' : ''}">${ns.length ? esc(ns.map(U.fmtNcm).join(' / ')) : '—'}</td>`; }).join('')}${colObs(d)}</tr>`; }).join('');
+    } else {
+      const variosDocs = new Set(l.map(d => d.documento)).size > 1;
+      const soMsg = /^(ICA-02|DSC-01|ITM-01|CAT-01|CAT-02|DSC-03)$/.test(o.regra);
+      cab = `<th>Item</th>${variosDocs ? '<th>Documento</th>' : ''}${soMsg ? '' : `<th>${rE}</th><th>${rS}</th>`}<th>Detalhe</th>`;
+      corpo = l.map(d => `<tr class="cl" data-item="${esc(d.item)}"><td class="mono"><b>${esc(d.item)}</b></td>${variosDocs ? `<td class="sm">${esc(R.DOCS[d.documento] || d.documento || '')}</td>` : ''}${soMsg ? '' : `<td class="sm">${corta(d.encontrado, 70)}</td><td class="sm">${corta(d.esperado, 70)}</td>`}<td class="sm">${corta(String(d.mensagem || '').replace(/^Item [^:]+:\s*/, ''), soMsg ? 260 : 160)}</td>${colObs(d)}</tr>`).join('');
+    }
+    return `<details class="topico"><summary>Ver os ${l.length} itens</summary><div class="tbw"><table class="tb"><thead><tr>${cab}${temObs ? '<th>Obs. do cliente</th>' : ''}</tr></thead><tbody>${corpo}</tbody></table></div><div class="sm mut" style="margin-top:4px">Clique num item para ver os detalhes.</div></details>`;
+  }
+  function cartaoOcorrencia(o, extra, fase, ctx) {
+    const [rE, rS] = rotulosOc(fase);
+    const topico = o.detalhes && o.detalhes.itens && o.detalhes.itens.length;
+    const vv = [o.campo ? `<span>Campo: <b>${esc(o.campo)}</b></span>` : '', topico ? `<span>Itens: <b>${o.detalhes.itens.length}</b></span>` : o.item ? `<span>Item: <b class="mono">${esc(o.item)}</b></span>` : '', !topico && o.encontrado ? `<span>${rE}: <b>${esc(o.encontrado)}</b></span>` : '', !topico && o.esperado ? `<span>${rS}: <b>${esc(o.esperado)}</b></span>` : ''].join('');
     return `<div class="oc ${o.severidade} ${o.status === 'tratada' ? 'tratada' : ''}" data-id="${o.id}">
       <div class="h">${sev(o.severidade)}<b>${esc(o.titulo || o.regra)}</b><span class="mut">${esc(o.regra)} · ${esc(o.base_legal || '')}</span>${o.interna ? '<span class="badge sev-info">interna</span>' : ''}${extra || ''}${o.tratado_por ? `<span class="mut sm" style="margin-left:auto">${o.decisao === 'seguir' ? 'Seguir' : 'Não seguir'} · ${esc(nomeUsuario(o.tratado_por))} · ${dataHora(o.tratado_em)}${o.tratado_em && o.criado_em && new Date(o.tratado_em) < new Date(o.criado_em) ? ' · <b>mantida da análise anterior</b>' : ''}</span>` : ''}</div>
-      <div class="m">${esc(o.mensagem)}</div><div class="vv">${vv}</div>${controlesOcorrencia(o)}</div>`;
+      <div class="m">${esc(o.mensagem)}</div><div class="vv">${vv}</div>${topico ? tabelaTopico(o, fase, ctx) : ''}${o.resposta_cliente ? `<div class="resp"><b>Resposta do cliente:</b> ${esc(o.resposta_cliente)}</div>` : ''}${controlesOcorrencia(o)}</div>`;
   }
   function ligarControles(raiz, lista, aoMudar) {
     const salvar = async (id, campos) => {
@@ -1026,7 +1076,7 @@
       ['espelho', 'Espelho da NF', 'PDF do espelho de nota fiscal gerado pelo nosso sistema.', '.pdf'],
       ['invoice', 'Invoice', 'PDF, imagem ou planilha. Se já foi lida neste processo, pode reaproveitar.', '.pdf,.xlsx,.xls,.xlsm,.jpg,.jpeg,.png']
     ];
-    view().innerHTML = `${voltarBtn('p-' + p.id + '~nf_entrada')}<div class="top"><div><div class="eb">Fase 4 · NF de entrada</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
+    view().innerHTML = `${voltarBtn('p-' + p.id + '~nf_entrada')}<div class="top"><div><div class="eb">${FASE_TITULO.nf_entrada}</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
       <div class="sub">Validação do TXT da nota de entrada no layout do TOTVS (TDN: EIC, Layout Nota Fiscal, retorno do despachante) e conferência contra a DUIMP, a invoice e o espelho da NF.</div></div></div>
       <div class="card"><h2>Documentos</h2><p class="cs">Em cada quadro, reaproveite o documento anterior ou envie outro (arraste ou use "Escolher arquivo"). Só o TXT é obrigatório; quanto mais documentos, mais completa a conferência.</p><div class="drops" id="nfDrops"></div>
       <div class="acts" style="margin-top:14px"><button class="bt" id="bNFval">Validar TXT</button><span class="sm mut" id="nfProg"></span></div></div>`;
@@ -1166,6 +1216,160 @@
     if (nova) toast(rs.txtErros ? `Validação concluída: ${rs.txtErros} erro(s) no TXT.` : 'Validação concluída.');
   }
 
+  /* ---------------- planilha de conferência (Excel) para o cliente, com a volta das observações ---------------- */
+  const FASES_PLANILHA = ['pre_alerta', 'pre_registro'];
+  function montarPlanilha(a, p, r, ocs, obs) {
+    const it = (r.itens || []).filter(o => o.invoice || o.txt || o.packing);
+    const moeda = (r.documentos && r.documentos.invoice && r.documentos.invoice.moeda) || '';
+    const moedaTxt = [...new Set(it.flatMap(o => (o.txt && o.txt.moedas) || []))].join('/') || moeda;
+    const pedidos = (a.parecer && a.parecer.pedidos) || {};
+    const vaoAoCliente = ocs.filter(o => o.status !== 'substituida' && o.incluir_pdf && !o.interna);
+    // divergências de cada item que vão para o cliente (direto no item ou dentro de um tópico)
+    const porItem = new Map();
+    const marca = (cod, o, d) => { const k = U.normCod(refItem(cod)); if (!porItem.has(k)) porItem.set(k, []); porItem.get(k).push({ regra: o.regra, documento: (d && d.documento) || o.documento, txt: R.PROBLEMA[o.regra] || o.titulo }); };
+    vaoAoCliente.forEach(o => { if (o.detalhes && o.detalhes.itens) o.detalhes.itens.forEach(d => marca(d.item, o, d)); else if (o.item) marca(o.item, o); });
+    const doItem = o => porItem.get(U.normCod(o.codigo)) || [];
+    const tem = (o, regras, doc) => doItem(o).some(x => regras.includes(x.regra) && (!doc || x.documento === doc));
+    const ncms = l => l && l.length ? l.map(U.fmtNcm).join(' / ') : '';
+    const difNcm = (l, cat) => cat && l && l.length && l.some(n => n !== cat) ? 'erro' : null;
+    const fQtd = v => Number.isInteger(v) ? '#,##0' : '#,##0.#####';
+    const r2 = v => v == null ? null : Math.round(v * 100) / 100, r6 = v => v == null ? null : Math.round(v * 1e6) / 1e6;
+    const linhaTot = k => r.totais && r.totais.linhas ? r.totais.linhas.find(l => l.chave === k) : null;
+    const totFora = k => { const l = linhaTot(k); return !l || Object.values(l.porDoc).some(x => !x.ok); };
+    const produto = o => {
+      const c = o.catalogo;
+      if (!c) return ['', null];
+      if (c.status === 'nao_encontrado') return ['não cadastrado', 'erro'];
+      if (c.status === 'desativado') return ['só produto desativado', 'erro'];
+      return [`${c.produto.codigo} v${c.produto.versao}${c.status === 'multiplos' ? ` (${c.ativos.length} ativos)` : ''}`, c.status === 'multiplos' ? 'alerta' : null];
+    };
+    const ncmCatDe = o => o.ncmCatalogo || (o.catalogo && o.catalogo.produto ? o.catalogo.produto.ncm : null);
+    const descCat = o => o.catalogo && o.catalogo.produto ? K.descricaoSemCodigo(o.catalogo.produto, o.codigo) : '';
+    const divTxt = o => [...new Set(doItem(o).map(x => x.txt))].join('; ');
+    const marcasInv = o => tem(o, ['CAT-07', 'DSC-03', 'INV-04']) || tem(o, ['DSC-02'], 'invoice') ? 'erro' : tem(o, ['CAT-08']) ? 'alerta' : null;
+    const base = (o, v, m) => { const [prod, mp] = produto(o); Object.assign(v, { codigo: o.codigo, produto: prod, ncmCat: U.fmtNcm(ncmCatDe(o)) || '', diverg: divTxt(o), obs: obs.get(U.normCod(o.codigo)) || '' }); if (mp) m.produto = mp; if (v.diverg) m.codigo = 'erro'; return { valores: v, marcas: m }; };
+    let colunas, linhas;
+    if (a.fase === 'pre_registro') {
+      const dV = totFora('valor'), dP = totFora('pesoLiq'), temPlanDif = !!(r.documentos && r.documentos.diferimento);
+      colunas = [
+        { chave: 'codigo', titulo: 'Código / Referência', largura: 20 },
+        { chave: 'produto', titulo: 'Produto no catálogo', largura: 15 },
+        { chave: 'ncmCat', titulo: 'NCM catálogo', largura: 12, tipo: 'centro' },
+        { chave: 'ncmTxt', titulo: 'NCM TXT', largura: 12, tipo: 'centro' },
+        { chave: 'ncmInv', titulo: 'NCM invoice', largura: 12, tipo: 'centro' },
+        { chave: 'ncmIcms', titulo: 'NCM planilha ICMS', largura: 12, tipo: 'centro' },
+        { chave: 'dif', titulo: '% diferimento ICMS', largura: 12, tipo: 'centro' },
+        { chave: 'qtdInv', titulo: 'Qtd invoice', largura: 11, tipo: 'num', formato: fQtd },
+        { chave: 'qtdTxt', titulo: 'Qtd TXT', largura: 11, tipo: 'num', formato: fQtd },
+        { chave: 'valInv', titulo: `Valor invoice${moeda ? ' (' + moeda + ')' : ''}`, largura: 13, tipo: 'num' },
+        { chave: 'valTxt', titulo: `Valor TXT${moedaTxt ? ' (' + moedaTxt + ')' : ''}`, largura: 13, tipo: 'num' },
+        { chave: 'plInv', titulo: 'Peso líquido invoice (kg)', largura: 12, tipo: 'num', formato: '#,##0.0000' },
+        { chave: 'plTxt', titulo: 'Peso líquido TXT (kg)', largura: 12, tipo: 'num', formato: '#,##0.0000' },
+        { chave: 'descInv', titulo: 'Descrição invoice', largura: 45, tipo: 'texto' },
+        { chave: 'descTxt', titulo: 'Descrição TXT', largura: 45, tipo: 'texto' },
+        { chave: 'descCat', titulo: 'Descrição catálogo', largura: 45, tipo: 'texto' },
+        { chave: 'diverg', titulo: 'Divergências', largura: 34, tipo: 'texto' },
+        { chave: 'obs', titulo: 'Observações do cliente', largura: 40, tipo: 'texto' }
+      ];
+      linhas = it.map(o => {
+        const nc = ncmCatDe(o), inv = o.invoice || {}, txt = o.txt || null, dif = o.diferimento || null, v = {}, m = {};
+        Object.assign(v, { ncmTxt: ncms(txt && txt.ncms), ncmInv: ncms(inv.ncms), ncmIcms: ncms(dif && dif.ncms),
+          dif: dif ? (dif.pct == null ? 'não informado' : U.fmtAuto(dif.pct) + '%') : (temPlanDif ? 'não consta na planilha' : ''), qtdInv: inv.qtd, qtdTxt: txt ? txt.qtd : null,
+          valInv: r2(inv.total), valTxt: txt ? r2(txt.valor) : null, plInv: r6(inv.pesoLiq), plTxt: txt ? r6(txt.pesoLiq) : null,
+          descInv: inv.descricao || '', descTxt: txt ? txt.descricao : '', descCat: descCat(o) });
+        m.ncmTxt = difNcm(txt && txt.ncms, nc); m.ncmInv = difNcm(inv.ncms, nc); m.ncmIcms = difNcm(dif && dif.ncms, nc);
+        if (dif && dif.pct !== 100) m.dif = dif.pct == null || dif.pct === 0 ? 'erro' : 'alerta';
+        else if (!dif && temPlanDif) m.dif = 'erro';
+        if (txt && inv.qtd != null && !U.iguais(txt.qtd, inv.qtd, 5)) m.qtdTxt = 'erro';
+        if (txt && dV && inv.total != null && !U.iguais(txt.valor, inv.total, 2)) m.valTxt = 'erro';
+        if (txt && dP && inv.pesoLiq != null && !U.iguais(txt.pesoLiq, inv.pesoLiq, 2)) m.plTxt = 'erro';
+        if (tem(o, ['DSC-01', 'ITM-08', 'TXT-14']) || tem(o, ['DSC-02'], 'txt')) m.descTxt = 'erro';
+        const mi = marcasInv(o); if (mi) m.descInv = mi;
+        return base(o, v, m);
+      });
+    } else {
+      const bl = r.documentos && r.documentos.bl, noBl = bl ? new Set((bl.ncms || []).map(n => String(n).replace(/\D/g, '').slice(0, 4))) : null;
+      colunas = [
+        { chave: 'codigo', titulo: 'Código / Referência', largura: 20 },
+        { chave: 'produto', titulo: 'Produto no catálogo', largura: 15 },
+        { chave: 'ncmCat', titulo: 'NCM catálogo', largura: 12, tipo: 'centro' },
+        { chave: 'ncmInv', titulo: 'NCM invoice', largura: 12, tipo: 'centro' },
+        { chave: 'ncmPkl', titulo: 'NCM packing list', largura: 12, tipo: 'centro' },
+        { chave: 'posBl', titulo: 'Posição NCM no BL (4 dígitos)', largura: 14, tipo: 'centro' },
+        { chave: 'qtdInv', titulo: 'Qtd invoice', largura: 11, tipo: 'num', formato: fQtd },
+        { chave: 'qtdPkl', titulo: 'Qtd packing list', largura: 11, tipo: 'num', formato: fQtd },
+        { chave: 'plInv', titulo: 'Peso líquido invoice (kg)', largura: 12, tipo: 'num', formato: '#,##0.0000' },
+        { chave: 'plPkl', titulo: 'Peso líquido packing list (kg)', largura: 12, tipo: 'num', formato: '#,##0.0000' },
+        { chave: 'descInv', titulo: 'Descrição invoice', largura: 50, tipo: 'texto' },
+        { chave: 'descCat', titulo: 'Descrição catálogo', largura: 50, tipo: 'texto' },
+        { chave: 'diverg', titulo: 'Divergências', largura: 34, tipo: 'texto' },
+        { chave: 'obs', titulo: 'Observações do cliente', largura: 40, tipo: 'texto' }
+      ];
+      linhas = it.map(o => {
+        const nc = ncmCatDe(o), inv = o.invoice || {}, pk = o.packing || null, v = {}, m = {};
+        const posicao = String(nc || (inv.ncms && inv.ncms[0]) || '').replace(/\D/g, '').slice(0, 4);
+        Object.assign(v, { ncmInv: ncms(inv.ncms), ncmPkl: ncms(pk && pk.ncms), posBl: !noBl || !posicao ? '' : `${posicao} · ${noBl.has(posicao) ? 'consta' : 'não consta'}`,
+          qtdInv: inv.qtd, qtdPkl: pk ? pk.qtd : null, plInv: r6(inv.pesoLiq), plPkl: pk ? r6(pk.pesoLiq) : null, descInv: inv.descricao || '', descCat: descCat(o) });
+        m.ncmInv = difNcm(inv.ncms, nc); m.ncmPkl = difNcm(pk && pk.ncms, nc);
+        if (noBl && posicao) m.posBl = noBl.has(posicao) ? 'ok' : 'erro';
+        if (pk && inv.qtd != null && pk.qtd != null && !U.iguais(pk.qtd, inv.qtd, 5)) m.qtdPkl = 'erro';
+        if (pk && inv.pesoLiq != null && pk.pesoLiq != null && !U.iguais(pk.pesoLiq, inv.pesoLiq, 2)) m.plPkl = 'alerta';
+        const mi = marcasInv(o); if (mi) m.descInv = mi;
+        return base(o, v, m);
+      });
+    }
+    const ordem = Object.fromEntries(R.SECOES.map(([k], i) => [k, i])), PESO = { bloqueante: 3, alerta: 2, info: 1 };
+    const linhasOc = vaoAoCliente.slice().sort((x, y) => (ordem[x.documento] - ordem[y.documento]) || (PESO[y.severidade] - PESO[x.severidade])).map(o => ({
+      valores: { doc: R.DOCS[o.documento] || o.documento, nivel: { bloqueante: 'Bloqueante', alerta: 'Alerta', info: 'Informativo' }[o.severidade] || o.severidade, pedido: (pedidos[o.id] || R.pedidoDe(o)) === 'validar' ? 'VALIDAR' : 'AJUSTAR', verif: o.titulo || o.regra, itens: o.detalhes && o.detalhes.itens ? o.detalhes.itens.map(d => d.item).join(', ') : (o.item || ''), desc: o.texto_pdf || o.sugestao || o.mensagem, resp: o.resposta_cliente || '', id: o.id },
+      marcas: { nivel: o.severidade === 'bloqueante' ? 'erro' : o.severidade === 'alerta' ? 'alerta' : null }
+    }));
+    return {
+      titulo: 'ÁGIL CONFERE · CONFERÊNCIA DOCUMENTAL',
+      subtitulo: `IP ${p.ref_cliente}${p.ref_agil ? ' · Ref. Ágil ' + p.ref_agil : ''} · ${FASE_TITULO[a.fase]} · Análise nº ${a.numero} de ${dataHora(a.criado_em)} · Analista: ${a.analista_nome || ''}`,
+      meta: { analise_id: a.id, processo_id: p.id, fase: a.fase, numero: a.numero, ref_cliente: p.ref_cliente },
+      abas: [
+        { nome: 'Itens', chave: 'codigo', entrada: 'obs', colunas, linhas, legenda: 'Em vermelho, o que diverge do Catálogo de Produtos (a referência do registro da DUIMP) ou entre os documentos; em laranja, pontos de atenção. Preencha a coluna "Observações do cliente" e devolva esta planilha à Ágil.' },
+        { nome: 'Ocorrências', chave: 'id', entrada: 'resp', legenda: 'AJUSTAR: o documento precisa ser corrigido. VALIDAR: precisamos da confirmação da informação. Responda na coluna "Resposta do cliente" e devolva esta planilha à Ágil.',
+          colunas: [{ chave: 'doc', titulo: 'Documento', largura: 18 }, { chave: 'nivel', titulo: 'Nível', largura: 11, tipo: 'centro' }, { chave: 'pedido', titulo: 'Pedido', largura: 10, tipo: 'centro' }, { chave: 'verif', titulo: 'Verificação', largura: 32, tipo: 'texto' }, { chave: 'itens', titulo: 'Itens', largura: 28, tipo: 'texto' }, { chave: 'desc', titulo: 'Descrição', largura: 70, tipo: 'texto' }, { chave: 'resp', titulo: 'Resposta do cliente', largura: 40, tipo: 'texto' }, { chave: 'id', titulo: 'ID Confere', largura: 10, oculta: true }],
+          linhas: linhasOc }
+      ]
+    };
+  }
+  async function importarPlanilha(a, p, ocs, file) {
+    const lido = window.ConferePlanilha.ler(await file.arrayBuffer());
+    const meta = lido.meta;
+    if (meta.processo_id && meta.processo_id !== p.id) throw new Error(`Esta planilha é de outro processo (IP ${meta.ref_cliente || '?'}).`);
+    const obsItens = lido.abas.Itens || [], resps = lido.abas['Ocorrências'] || [];
+    if (!obsItens.length && !resps.length) throw new Error('A planilha não tem observações de itens nem respostas preenchidas.');
+    const outra = meta.analise_id && meta.analise_id !== a.id;
+    await new Promise((ok, cancela) => modal({ titulo: 'Importar planilha do cliente', corpo: `<p>Planilha da <b>análise nº ${esc(meta.numero || '?')}</b>${outra ? ` (você está na análise nº ${a.numero}: as respostas serão trazidas para esta)` : ''}.</p><p><b>${obsItens.length}</b> observação(ões) de itens e <b>${resps.length}</b> resposta(s) de ocorrências preenchidas.</p><p class="sm mut">O arquivo fica guardado no processo. Observações já importadas antes para os mesmos itens são substituídas.</p>`, botoes: [{ txt: 'Cancelar', acao: () => cancela(new Error('cancelado')) }, { txt: 'Importar', cls: 'bt ok', acao: () => ok() }] }));
+    // guarda o arquivo devolvido no processo
+    const buf = await file.arrayBuffer();
+    const caminho = `processos/${p.id}/${Date.now()}-${nomeSeguro(file.name)}`;
+    const up = await sb.storage.from('confere').upload(caminho, file, { upsert: false, contentType: file.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    if (up.error) throw up.error;
+    const [doc] = await dados(sb.from('confere_documentos').insert({ processo_id: p.id, tipo: 'planilha_cliente', arquivo_nome: file.name, arquivo_hash: await hashArquivo(buf), tamanho: file.size, storage_path: caminho, extraido: { planilha_cliente: { analise: a.id, analise_origem: meta.analise_id || null, itens: obsItens.length, respostas: resps.length } } }).select('id'));
+    // observações por item: casa pelo código interno
+    const its = await dados(sb.from('confere_analise_itens').select('codigo_interno').eq('analise_id', a.id));
+    const porCod = new Map(its.map(x => [U.normCod(x.codigo_interno), x.codigo_interno]));
+    let nI = 0; const semItem = [];
+    for (const x of obsItens) { const cod = porCod.get(U.normCod(refItem(x.chave))); if (!cod) { semItem.push(x.chave); continue; } await dados(sb.from('confere_analise_itens').update({ obs_cliente: x.valor }).eq('analise_id', a.id).eq('codigo_interno', cod)); nI++; }
+    // respostas por ocorrência: pelo ID; se a planilha é de outra análise, pela mesma verificação (regra, documento, campo e item)
+    let nR = 0;
+    let alvo = id => ocs.find(o => o.id === id);
+    if (outra) {
+      const antigas = await dados(sb.from('confere_ocorrencias').select('id,regra,documento,campo,item').in('id', resps.map(x => x.chave)));
+      const k = o => [o.regra, o.documento, o.campo || '', o.item || ''].join('|');
+      const atuais = new Map(ocs.filter(o => o.status !== 'substituida').map(o => [k(o), o]));
+      const mapa = new Map(antigas.map(o => [o.id, atuais.get(k(o))]));
+      alvo = id => mapa.get(id);
+    }
+    for (const x of resps) { const o = alvo(x.chave); if (!o) continue; await dados(sb.from('confere_ocorrencias').update({ resposta_cliente: x.valor }).eq('id', o.id)); nR++; }
+    const reg = { documento_id: doc.id, arquivo: file.name, storage_path: caminho, importado_por: EU.email, importado_em: new Date().toISOString(), itens: nI, respostas: nR, analise_origem: meta.numero || null, sem_item: semItem.slice(0, 50) };
+    await dados(sb.from('confere_analises').update({ retorno_cliente: reg }).eq('id', a.id));
+    return reg;
+  }
+
   async function vAnalise(arg) {
     const nova = arg.endsWith('-nova'), abrirPdf = arg.endsWith('-pdf');
     const id = arg.replace(/-(nova|pdf)$/, '');
@@ -1178,8 +1382,9 @@
     const pend = ocs.filter(o => o.status !== 'substituida' && o.severidade !== 'info');
     view().innerHTML = `${voltarBtn('p-' + p.id + '~' + a.fase)}<div class="top"><div><div class="eb">Análise nº ${a.numero} · ${FASES[a.fase]}</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
       <div class="sub">${dataHora(a.criado_em)} · por <b>${esc(a.analista_nome)}</b> · catálogo ${r.resumo && r.resumo.catalogo ? `de ${dataHora(r.resumo.catalogo.geradoEm)}` : 'não carregado'} · motor ${esc(r.versaoMotor || '')}<br>${esc(docsTxt)}</div></div>
-      <div class="acts">${a.fase === 'flexus' ? '' : '<button class="bt" id="bPdf">PDF para o cliente</button>'}<button class="bt2" id="bTxt">Copiar texto</button><button class="bt2" onclick="location.hash='p-${p.id}~${a.fase}'">Abrir processo</button><button class="bt2" onclick="location.hash='nova-${p.id}~${a.fase}'">Anexar novos documentos e rodar</button></div></div>
+      <div class="acts">${a.fase === 'flexus' ? '' : '<button class="bt" id="bPdf">PDF para o cliente</button>'}${FASES_PLANILHA.includes(a.fase) ? '<button class="bt2" id="bXls" title="Planilha Excel com o comparativo por item e as ocorrências, com colunas para o cliente responder">Planilha Excel</button><button class="bt2" id="bXlsIn" title="Importar a planilha devolvida pelo cliente com as observações">Importar planilha do cliente</button><input type="file" id="xlsIn" accept=".xlsx,.xls" hidden>' : ''}<button class="bt2" id="bTxt">Copiar texto</button><button class="bt2" onclick="location.hash='p-${p.id}~${a.fase}'">Abrir processo</button><button class="bt2" onclick="location.hash='nova-${p.id}~${a.fase}'">Anexar novos documentos e rodar</button></div></div>
       <div id="decisao"></div>
+      ${a.retorno_cliente ? `<div class="banner ok"><div><div class="t">Planilha do cliente importada</div><div class="d">${dataHora(a.retorno_cliente.importado_em)} · ${esc(nomeUsuario(a.retorno_cliente.importado_por))} · ${a.retorno_cliente.itens} observação(ões) de itens e ${a.retorno_cliente.respostas} resposta(s) de ocorrências${a.retorno_cliente.sem_item && a.retorno_cliente.sem_item.length ? ` · ${a.retorno_cliente.sem_item.length} código(s) da planilha não estão nesta análise: ${esc(a.retorno_cliente.sem_item.slice(0, 5).join(', '))}` : ''}</div></div><button class="bt2" id="bRetCli">Baixar planilha devolvida</button></div>` : ''}
       ${r.leituraPendente ? `<div class="banner al"><div><div class="t">Leitura com pontos sem decisão: ${Object.entries(r.leituraPendente).map(([k, v]) => `${esc(R.DOCS[k] || k)} (${v.length})`).join(', ')}</div><div class="d">As ocorrências de conta, soma e itens desses documentos ficaram como <b>possível erro de leitura</b>: internas e fora do PDF do cliente. Use "Ler novamente" no processo ou rode a fase com o documento e faça a conferência da leitura. Pontos: ${esc(Object.values(r.leituraPendente).flat().slice(0, 4).join('; '))}${Object.values(r.leituraPendente).flat().length > 4 ? '…' : ''}</div></div></div>` : ''}
       <div class="kpis"><div class="kpi"><b>${rs.bloqueantes || 0}</b><span>Bloqueantes</span></div><div class="kpi"><b>${rs.alertas || 0}</b><span>Alertas</span></div><div class="kpi"><b>${rs.infos || 0}</b><span>Informativos</span></div><div class="kpi"><b>${rs.itens || 0}</b><span>Itens conferidos${rs.itensComPendencia ? ` (${rs.itensComPendencia} com pendência)` : ''}</span></div></div>
       <div class="tabs2"><button class="on" data-t="oc">Ocorrências (${ocs.length})</button><button data-t="it">Itens (${(r.itens || []).length})</button><button data-t="ct">Catálogo</button><button data-t="dc">Documentos lidos</button></div>
@@ -1200,6 +1405,9 @@
     desenharDecisao();
     // ocorrências
     const filtros = { sev: '', so: false, aceitas: false, tipos: new Set() };
+    // contexto dos tópicos: itens da análise (comparativo de NCM) e observações do cliente importadas da planilha
+    const ctxOc = { itens: r.itens || [], obs: new Map() };
+    try { (await dados(sb.from('confere_analise_itens').select('codigo_interno,obs_cliente').eq('analise_id', a.id))).forEach(x => { if (x.obs_cliente) ctxOc.obs.set(U.normCod(x.codigo_interno), x.obs_cliente); }); } catch (e) { /* sem observações */ }
     const desenharOc = () => {
       // aceitas com "Seguir" saem da lista; ficam acessíveis pela caixa "mostrar as aceitas"
       const nAc = ocs.filter(o => o.decisao === 'seguir').length;
@@ -1208,13 +1416,20 @@
       const l = base.filter(o => !filtros.tipos.size || filtros.tipos.has(tipoOc(o, a.fase)[0]));
       const grupos = R.SECOES.map(([k, t]) => [k, t, l.filter(o => o.documento === k)]).filter(g => g[2].length);
       $('#tOc').innerHTML = `<div class="acts" style="margin-bottom:6px"><select class="in" id="fSev" style="max-width:190px"><option value="">Todas as severidades</option><option value="bloqueante">Bloqueantes</option><option value="alerta">Alertas</option><option value="info">Informativos</option></select><label class="sm"><input type="checkbox" id="fSo" ${filtros.so ? 'checked' : ''}> só sem decisão</label>${nAc ? `<label class="sm"><input type="checkbox" id="fAc" ${filtros.aceitas ? 'checked' : ''}> mostrar as aceitas com Seguir (${nAc})</label>` : ''}</div>${chipsTipo(base, a.fase, filtros.tipos)}` +
-        (grupos.length ? grupos.map(([k, t, g]) => `<div class="grp-doc">${esc(t)}</div>` + g.map(o => cartaoOcorrencia(o, o.status === 'substituida' ? '<span class="badge" style="background:#eee;color:#777">substituída por análise mais nova</span>' : '', a.fase)).join('')).join('') : '<div class="empty">Nenhuma ocorrência com estes filtros.</div>') + quadroTotais(r.totais);
+        (grupos.length ? grupos.map(([k, t, g]) => `<div class="grp-doc">${esc(t)}</div>` + g.map(o => cartaoOcorrencia(o, o.status === 'substituida' ? '<span class="badge" style="background:#eee;color:#777">substituída por análise mais nova</span>' : '', a.fase, ctxOc)).join('')).join('') : '<div class="empty">Nenhuma ocorrência com estes filtros.</div>') + quadroTotais(r.totais);
       $('#fSev').value = filtros.sev;
       $('#fSev').onchange = () => { filtros.sev = $('#fSev').value; desenharOc(); };
       $('#fSo').onchange = () => { filtros.so = $('#fSo').checked; desenharOc(); };
       if ($('#fAc')) $('#fAc').onchange = () => { filtros.aceitas = $('#fAc').checked; desenharOc(); };
       $$('#tOc [data-tipo]').forEach(b => b.onclick = () => { const k = b.dataset.tipo; if (!k) filtros.tipos.clear(); else if (filtros.tipos.has(k)) filtros.tipos.delete(k); else filtros.tipos.add(k); desenharOc(); });
     };
+    // clique num item da lista de um tópico: abre o detalhe do item (descrições lado a lado)
+    $('#tOc').addEventListener('click', e => {
+      const tr = e.target.closest('tr[data-item]'); if (!tr || a.fase === 'flexus') return;
+      const cod = U.normCod(refItem(tr.dataset.item)), o = (r.itens || []).find(x => U.normCod(x.codigo) === cod || U.normCod(x.ref || '') === cod);
+      if (!o) return toast('Item não encontrado na análise.', true);
+      if (a.fase === 'invoice_catalogo') descF2(o); else compararDescricoes(o);
+    });
     ligarControles($('#tOc'), ocs, o => {
       desenharDecisao();
       const some = (o.decisao === 'seguir' && !filtros.aceitas) || (o.decisao && filtros.so);
@@ -1234,6 +1449,9 @@
     // destaque por item só quando o total daquela medida passou do limite (senão é arredondamento e vale o total)
     const linhaTot = k => r.totais && r.totais.linhas ? r.totais.linhas.find(l => l.chave === k) : null;
     const totFora = k => { const l = linhaTot(k); return !l || Object.values(l.porDoc).some(x => !x.ok); };
+    const temDif = !!(r.documentos && r.documentos.diferimento) || it.some(o => o.diferimento), temObs = ctxOc.obs.size > 0;
+    const tdDif = o => !temDif ? '' : `<td class="num ${o.diferimento && o.diferimento.pct !== 100 ? (o.diferimento.pct == null || o.diferimento.pct === 0 ? 'cel-blq' : 'cel-dif') : ''}">${o.diferimento ? (o.diferimento.pct == null ? 'não inf.' : U.fmtAuto(o.diferimento.pct) + '%') : '<span class="mut">não consta</span>'}</td>`;
+    const tdObs = o => !temObs ? '' : `<td class="sm">${esc(ctxOc.obs.get(U.normCod(o.codigo)) || '')}</td>`;
     const destaca = { qtd: true, valor: totFora('valor'), pesoLiq: totFora('pesoLiq') };
     const ncmTd = (lista, cat) => !lista || !lista.length ? '<td class="mut">—</td>' : `<td class="${cat && lista.some(n => n !== cat) ? 'cel-blq' : ''}">${esc(lista.map(U.fmtNcm).join(' / '))}</td>`;
     const NIVEL_TXT = { variacao: '<span class="badge sev-ok">igual (variação de escrita)</span>', igual: '<span class="badge sev-ok">igual</span>', caixa: '<span class="badge sev-info">maiúsc./minúsc.</span>', acento: '<span class="badge sev-alerta">acentuação</span>', pontuacao: '<span class="badge sev-alerta">pontuação</span>', diferente: '<span class="badge sev-bloqueante">diferente</span>' };
@@ -1241,17 +1459,17 @@
       const dif = (x, y) => x && y && String(x) !== String(y);
       $('#tIt').innerHTML = `<p class="cs">Cada item da DUIMP no Flexus contra o produto ativo do catálogo vigente (${r.resumo && r.resumo.catalogo ? 'gerado em ' + dataHora(r.resumo.catalogo.geradoEm) : 'catálogo não informado'}). Em vermelho, o que difere do catálogo.</p><div class="tbw"><table class="tb"><thead><tr><th>Item</th><th>Adição</th><th>Código interno</th><th>Status</th><th>Flexus: produto</th><th>Catálogo: produto</th><th>NCM do produto (Flexus)</th><th>NCM do item (DUIMP)</th><th>NCM no catálogo</th></tr></thead><tbody>${it.map(o => { const f = o.flexus || {}, c = (o.catalogo && o.catalogo.produto) || null; return `<tr><td class="mono">${esc(o.item || '')}</td><td class="mono">${esc(o.adicao || '')}</td><td class="mono"><b>${esc(o.codigo)}</b></td><td><span class="dot ${o.status}"></span></td><td class="mono ${c && (dif(f.produto, c.codigo) || dif(f.versao, c.versao)) ? 'cel-blq' : ''}">${esc(f.produto)} v${esc(f.versao)}</td><td class="mono">${c ? `${esc(c.codigo)} v${esc(c.versao)}` : `<span class="badge sev-bloqueante">${esc((o.catalogo && o.catalogo.status) === 'desativado' ? 'só desativado' : 'não cadastrado')}</span>`}</td><td class="mono ${c && dif(f.ncmProduto, c.ncm) ? 'cel-blq' : ''}">${U.fmtNcm(f.ncmProduto) || '—'}</td><td class="mono ${c && dif(f.ncmItem, c.ncm) ? 'cel-blq' : ''}">${U.fmtNcm(f.ncmItem) || '—'}</td><td class="mono"><b>${c ? U.fmtNcm(c.ncm) : '—'}</b></td></tr>`; }).join('')}</tbody></table></div>`;
     } else if (a.fase === 'invoice_catalogo') $('#tIt').innerHTML = `<p class="cs">Cada linha da invoice contra o produto ativo do Catálogo de Produtos. Clique numa linha para ver as duas descrições inteiras, com as diferenças marcadas.</p><div class="tbw"><table class="tb"><thead><tr><th>Código</th><th>Status</th><th>Produto no catálogo</th><th>NCM invoice</th><th>NCM catálogo</th><th>Descrição</th><th>Fabricante na invoice</th><th>Fabricante(s) vinculado(s) no catálogo</th></tr></thead><tbody>${it.map((o, k) => `<tr class="cl" data-k="${k}"><td class="mono"><b>${esc(o.codigo)}</b>${o.seq != null ? `<div class="sm mut">linha ${o.seq}</div>` : ''}</td><td><span class="dot ${o.status}"></span></td><td>${o.catalogo ? `${esc(o.catalogo.codigo)} v${esc(o.catalogo.versao)}` : '<span class="mut">—</span>'}</td><td class="${o.catalogo && o.invoice.ncm !== o.catalogo.ncm ? 'cel-blq' : ''}">${o.invoice.ncm ? U.fmtNcm(o.invoice.ncm) : '<span class="mut">não informada</span>'}</td><td>${o.catalogo ? '<b>' + U.fmtNcm(o.catalogo.ncm) + '</b>' : '—'}</td><td>${o.comparacao && o.comparacao.descricao ? NIVEL_TXT[o.comparacao.descricao] : (o.catalogo ? '<span class="mut">não informada</span>' : '—')}</td><td>${esc(o.invoice.fabricante || '') || '<span class="mut">não informado</span>'}${o.invoice.fabPais ? `<div class="sm mut">${esc(o.invoice.fabPais)}</div>` : ''}${o.comparacao && o.comparacao.fabricante && o.comparacao.fabricante !== 'igual' ? ' ' + NIVEL_TXT[o.comparacao.fabricante] : ''}</td><td>${o.fabricantes == null ? '<span class="mut">arquivo não carregado</span>' : o.fabricantes.length ? o.fabricantes.map(f => `${esc(f.nome || 'operador ' + f.operador)}${f.pais ? ` <span class="sm mut">(${esc(f.pais)})</span>` : ''}`).join('<br>') : '<span class="badge sev-bloqueante">nenhum vínculo</span>'}</td></tr>`).join('')}</tbody></table></div>`;
-    else $('#tIt').innerHTML = `<p class="cs">Conciliação por código interno (linhas do mesmo código somadas). A NCM do Catálogo de Produtos é a que vale no registro da DUIMP: em vermelho, o documento que diverge dele. Valor e peso por item só ficam em destaque quando o total daquela coluna passa do limite (US$ 1,00 no valor, 1 kg no peso); dentro do limite, a diferença é arredondamento e vale o total. Clique numa linha para comparar descrições.</p><div class="tbw"><table class="tb"><thead><tr><th>Código</th><th>Status</th><th>Catálogo (produto · NCM)</th><th>NCM invoice</th><th>NCM TXT</th><th>NCM planilha diferimento</th><th class="num">Qtd invoice</th><th class="num">Qtd TXT</th><th class="num">Valor invoice${moedaInv ? ' (' + esc(moedaInv) + ')' : ''}</th><th class="num">Valor TXT${moedaTxt ? ' (' + esc(moedaTxt) + ')' : ''}</th><th class="num">Peso líq. invoice (kg)</th><th class="num">Peso líq. TXT (kg)</th></tr></thead><tbody>${it.map((o, k) => {
+    else $('#tIt').innerHTML = `<p class="cs">Conciliação por código interno (linhas do mesmo código somadas). A NCM do Catálogo de Produtos é a que vale no registro da DUIMP: em vermelho, o documento que diverge dele. Valor e peso por item só ficam em destaque quando o total daquela coluna passa do limite (US$ 1,00 no valor, 1 kg no peso); dentro do limite, a diferença é arredondamento e vale o total. Clique numa linha para comparar descrições.</p><div class="tbw"><table class="tb"><thead><tr><th>Código</th><th>Status</th><th>Catálogo (produto · NCM)</th><th>NCM invoice</th><th>NCM TXT</th><th>NCM planilha diferimento</th>${temDif ? '<th class="num">% dif. ICMS</th>' : ''}<th class="num">Qtd invoice</th><th class="num">Qtd TXT</th><th class="num">Valor invoice${moedaInv ? ' (' + esc(moedaInv) + ')' : ''}</th><th class="num">Valor TXT${moedaTxt ? ' (' + esc(moedaTxt) + ')' : ''}</th><th class="num">Peso líq. invoice (kg)</th><th class="num">Peso líq. TXT (kg)</th>${temObs ? '<th>Obs. do cliente</th>' : ''}</tr></thead><tbody>${it.map((o, k) => {
       const c = o.catalogo, ncmCat = o.ncmCatalogo || (c && c.produto ? c.produto.ncm : null);
       const catTxt = !c ? '—' : c.status === 'nao_encontrado' ? '<span class="badge sev-bloqueante">não cadastrado</span>' : c.status === 'desativado' ? '<span class="badge sev-bloqueante">desativado</span>' : `${c.status === 'multiplos' ? '<span class="badge sev-alerta">' + c.ativos.length + ' ativos</span> ' : ''}${esc(c.produto.codigo)} v${esc(c.produto.versao)} · <b>${U.fmtNcm(c.produto.ncm)}</b>`;
-      return `<tr class="cl" data-k="${k}"><td class="mono"><b>${esc(o.codigo)}</b></td><td><span class="dot ${o.status}"></span></td><td>${catTxt}</td>${ncmTd(o.invoice && o.invoice.ncms, ncmCat)}${ncmTd(o.txt && o.txt.ncms, ncmCat)}${ncmTd(o.diferimento && o.diferimento.ncms, ncmCat)}
+      return `<tr class="cl" data-k="${k}"><td class="mono"><b>${esc(o.codigo)}</b></td><td><span class="dot ${o.status}"></span></td><td>${catTxt}</td>${ncmTd(o.invoice && o.invoice.ncms, ncmCat)}${ncmTd(o.txt && o.txt.ncms, ncmCat)}${ncmTd(o.diferimento && o.diferimento.ncms, ncmCat)}${tdDif(o)}
         ${cel(o.invoice && o.invoice.qtd, null, v => U.fmtAuto(v, 5))}${o.txt ? `<td class="num ${o.invoice && !U.iguais(o.txt.qtd, o.invoice.qtd, 5) ? 'cel-dif' : ''}">${U.fmtAuto(o.txt.qtd, 5)}</td>` : '<td class="mut">—</td>'}
         ${cel(o.invoice && o.invoice.total, null, v => U.fmt(v))}${o.txt ? `<td class="num ${destaca.valor && o.invoice && !U.iguais(o.txt.valor, o.invoice.total, 2) ? 'cel-dif' : ''}">${U.fmt(o.txt.valor)}</td>` : '<td class="mut">—</td>'}
-        ${cel(o.invoice && o.invoice.pesoLiq, null, v => U.fmt(v, 2))}${o.txt ? `<td class="num ${destaca.pesoLiq && o.invoice && !U.iguais(o.txt.pesoLiq, o.invoice.pesoLiq, 2) ? 'cel-dif' : ''}">${U.fmt(o.txt.pesoLiq, 4)}</td>` : '<td class="mut">—</td>'}</tr>`;
-    }).join('')}</tbody><tfoot><tr class="tot-it"><td colspan="6"><b>TOTAL</b> <span class="sm mut">(${it.length} código(s))</span></td>
+        ${cel(o.invoice && o.invoice.pesoLiq, null, v => U.fmt(v, 2))}${o.txt ? `<td class="num ${destaca.pesoLiq && o.invoice && !U.iguais(o.txt.pesoLiq, o.invoice.pesoLiq, 2) ? 'cel-dif' : ''}">${U.fmt(o.txt.pesoLiq, 4)}</td>` : '<td class="mut">—</td>'}${tdObs(o)}</tr>`;
+    }).join('')}</tbody><tfoot><tr class="tot-it"><td colspan="${temDif ? 7 : 6}"><b>TOTAL</b> <span class="sm mut">(${it.length} código(s))</span></td>
       <td class="num"><b>${U.fmtAuto(somaIt('invoice', 'qtd'), 5)}</b></td><td class="num"><b>${it.some(o => o.txt) ? U.fmtAuto(somaIt('txt', 'qtd'), 5) : '—'}</b></td>
       <td class="num"><b>${moedaInv ? esc(moedaInv) + ' ' : ''}${U.fmt(somaIt('invoice', 'total'))}</b></td><td class="num"><b>${it.some(o => o.txt) ? (moedaTxt ? esc(moedaTxt) + ' ' : '') + U.fmt(somaIt('txt', 'valor')) : '—'}</b></td>
-      <td class="num"><b>${U.fmt(somaIt('invoice', 'pesoLiq'), 2)}</b></td><td class="num"><b>${it.some(o => o.txt) ? U.fmt(somaIt('txt', 'pesoLiq'), 4) : '—'}</b></td></tr></tfoot></table></div>`;
+      <td class="num"><b>${U.fmt(somaIt('invoice', 'pesoLiq'), 2)}</b></td><td class="num"><b>${it.some(o => o.txt) ? U.fmt(somaIt('txt', 'pesoLiq'), 4) : '—'}</b></td>${temObs ? '<td></td>' : ''}</tr></tfoot></table></div>`;
     const marcarDif = (texto, outras) => { const set = new Set(outras); return String(texto || '').split(/(\s+)/).map(t => /^\s+$/.test(t) || !t ? t : R.tokensCanonicos(t).some(x => set.has(x)) ? `<mark style="background:#fde2e2;color:#a40000">${esc(t)}</mark>` : esc(t)).join(''); };
     const descF2 = o => {
       if (!o.catalogo) return toast('Item sem produto ativo no catálogo.', true);
@@ -1269,7 +1487,7 @@
     const linhasCat = it.filter(o => !o.codigo.startsWith('#')).map(o => {
       const c = o.catalogo || {}, p = c.produto || {};
       const ncmDocs = [...new Set([].concat(o.invoice ? o.invoice.ncms : [], o.txt ? o.txt.ncms : [], o.diferimento ? o.diferimento.ncms : []))];
-      const ocsItem = ocs.filter(x => x.item && U.normCod(x.item) === U.normCod(o.codigo) && /^CAT-|^ITM-02/.test(x.regra) && x.status !== 'substituida');
+      const ocsItem = ocs.filter(x => /^CAT-|^ITM-02/.test(x.regra) && x.status !== 'substituida' && (x.detalhes && x.detalhes.itens ? x.detalhes.itens.map(d => d.item) : [x.item]).some(v => v && U.normCod(refItem(v)) === U.normCod(o.codigo)));
       const cf = o.comparacaoFatura;
       return { codigo: o.codigo, situacao: c.status ? ST[c.status] : 'Sem catálogo', produto: p.codigo ? `${p.codigo} v${p.versao}` : '', ativos: (c.ativos || []).map(a => a.codigo).join(', '), ncmCatalogo: p.ncm || '', ncmDocs: ncmDocs.join(', '), ncmOk: !p.ncm || !ncmDocs.length || ncmDocs.every(n => n === p.ncm), semelhanca: cf ? Math.round(cf.similaridade * 100) : null, faltamNoCatalogo: cf ? cf.faltamNoCatalogo.map(t => t.valor).join('; ') : '', faltamNaFatura: cf ? cf.faltamNaFatura.map(t => t.valor).join('; ') : '', ocorrencias: ocsItem.map(x => x.regra).join(', '), status: c.status };
     });
@@ -1293,6 +1511,21 @@
     desenharCat();
     $$('.tabs2 button').forEach(b => b.onclick = () => { $$('.tabs2 button').forEach(x => x.classList.toggle('on', x === b)); ['oc', 'it', 'ct', 'dc'].forEach(t => $('#t' + t[0].toUpperCase() + t[1]).classList.toggle('hide', b.dataset.t !== t)); });
     if ($('#bPdf')) $('#bPdf').onclick = () => editorParecer(a, p, ocs);
+    // planilha Excel para o cliente e importação da planilha devolvida
+    if ($('#bXls')) $('#bXls').onclick = async () => {
+      const b = $('#bXls'); b.disabled = true; const t0 = b.textContent; b.textContent = 'Gerando…';
+      try { const blob = await window.ConferePlanilha.gerar(montarPlanilha(a, p, r, ocs, ctxOc.obs)); baixar(blob, `Conferencia_IP_${nomeSeguro(p.ref_cliente)}_${a.fase === 'pre_registro' ? 'fase2' : 'fase1'}_n${a.numero}.xlsx`); }
+      catch (e) { toast('Não foi possível gerar a planilha: ' + erroMsg(e), true); } finally { b.disabled = false; b.textContent = t0; }
+    };
+    if ($('#bXlsIn')) {
+      $('#bXlsIn').onclick = () => $('#xlsIn').click();
+      $('#xlsIn').onchange = async e => {
+        const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+        try { const reg = await importarPlanilha(a, p, ocs, f); toast(`Planilha importada: ${reg.itens} observação(ões) de itens e ${reg.respostas} resposta(s).`); rota(); }
+        catch (err) { if (err && err.message === 'cancelado') return; toast(erroMsg(err), true); }
+      };
+    }
+    if ($('#bRetCli')) $('#bRetCli').onclick = () => baixarArquivo(a.retorno_cliente.storage_path, a.retorno_cliente.arquivo);
     $('#bTxt').onclick = () => { const pr = a.parecer || {}, pd = pr.pedidos || {}; copiar(R.montarParecer(r, ocs.filter(o => o.status !== 'substituida' && o.incluir_pdf).map(o => ({ documento: o.documento, texto: o.texto_pdf || o.sugestao, pedido: pd[o.id] || R.pedidoDe(o), base: o.base_legal, regra: o.regra })), Object.assign({}, pr, { documentosAnalisados: (rs.documentos || []) })).texto); };
     if (nova && pend.length && !a.decisao) {
       history.replaceState(null, '', '#a-' + a.id);
@@ -1338,7 +1571,7 @@
     const INTRO = 'Seguem os pontos identificados na análise documental deste processo, organizados por documento. AJUSTAR indica que o documento precisa ser corrigido; VALIDAR indica que precisamos da confirmação da informação antes do registro.';
     const pr = Object.assign({ saudacao: '', intro: INTRO, observacoes: '', fechamento: '', assinatura: a.analista_nome || EU.nome, extras: {}, detalhamento: false, pedidos: {} }, a.parecer || {});
     if (!pr.pedidos) pr.pedidos = {};
-    const lista = ocs.filter(o => o.status !== 'substituida').map(o => ({ id: o.id, regra: o.regra, documento: o.documento, incluir: !!o.incluir_pdf, texto: o.texto_pdf || o.sugestao || o.mensagem, pedido: pr.pedidos[o.id] || R.pedidoDe(o), base: o.base_legal, sev: o.severidade, interna: o.interna, item: o.item, campo: o.campo, encontrado: o.encontrado, esperado: o.esperado, original: { incluir: !!o.incluir_pdf, texto: o.texto_pdf } }));
+    const lista = ocs.filter(o => o.status !== 'substituida').map(o => ({ id: o.id, regra: o.regra, documento: o.documento, incluir: !!o.incluir_pdf, texto: o.texto_pdf || o.sugestao || o.mensagem, pedido: pr.pedidos[o.id] || R.pedidoDe(o), base: o.base_legal, sev: o.severidade, interna: o.interna, item: o.item, campo: o.campo, encontrado: o.encontrado, esperado: o.esperado, detalhes: o.detalhes || null, original: { incluir: !!o.incluir_pdf, texto: o.texto_pdf } }));
     const RAPIDOS = { ce: ['CE ainda não foi desconsolidado.', 'CE em conformidade.'], catalogo: ['Estamos realizando o cadastro dos itens e do fabricante; assim que finalizarmos, notificaremos.'] };
     const bl09 = ocs.find(o => o.regra === 'BL-09' && o.status !== 'substituida');
     if (bl09) RAPIDOS.ce.unshift(`Notar que faltou incluir a(s) NCM(s) ${String(bl09.sugestao || '').match(/NCM\(s\) ([\d, ]+)/) ? String(bl09.sugestao).match(/NCM\(s\) ([\d, ]+)/)[1].trim() : ''} no CE.`);
@@ -1412,7 +1645,7 @@
           `Documentos analisados: ${arquivos.join('; ') || (rs.documentos || []).map(k => R.DOCS[k]).join(', ')}${rs.catalogo ? '; Catálogo de Produtos (' + rs.catalogo.arquivo + ')' : ''}`
         ],
         rotulos: rotulosOc(a.fase),
-        detalhes: pr.detalhamento ? sel.filter(o => o.item && (o.encontrado || o.esperado)).map(o => ({ item: o.item, documento: R.DOCS[o.documento] || o.documento, campo: o.campo || '', encontrado: o.encontrado || '', esperado: o.esperado || '' })) : []
+        detalhes: pr.detalhamento ? sel.flatMap(o => o.detalhes && o.detalhes.itens ? o.detalhes.itens.map(d => Object.assign({ regra: o.regra }, d)) : [o]).filter(o => o.item && (o.encontrado || o.esperado)).map(o => ({ item: o.item, documento: R.DOCS[o.documento] || o.documento, campo: o.campo || '', encontrado: o.encontrado || '', esperado: o.esperado || '' })) : []
       };
       const blob = await window.ConferePDF.gerar(dadosPdf);
       const nome = `Analise_documental_IP_${nomeSeguro(p.ref_cliente)}_n${a.numero}.pdf`;
@@ -1512,7 +1745,7 @@
         <div class="acts" style="margin-top:12px"><button class="bt2" id="bMult">${saude.multiplos.length} códigos internos com mais de um produto ativo</button><button class="bt2" id="bPh">${saude.placeholders.length} produtos ativos com campos genéricos na descrição</button></div>` : '<div class="empty">Nenhum catálogo carregado ainda. Envie o JSON abaixo.</div>'}</div>
       <div class="card"><h2>Atualizar catálogo</h2><p class="cs">Exporte o catálogo no Portal Único (JSON) e arraste aqui. Antes de salvar, você vê o que mudou.</p>
       <div class="drop" id="cDrop"><h3>JSON do catálogo</h3><div class="hint">Arquivo CATALOGO_PRODUTOS_&lt;CNPJ&gt;_&lt;data&gt;.json</div><div><label class="bt2" style="cursor:pointer">Escolher arquivo<input type="file" hidden id="cIn" accept=".json"></label></div><div id="cPrev"></div></div></div>
-      <div class="card"><h2>Fabricantes do catálogo</h2><p class="cs">Exportações do Portal Único: Catálogo de Operadores Estrangeiros e vínculos fabricante x produto (JSON, CSV ou planilha). Pode enviar os dois arquivos juntos. Usado na Fase 2 · Invoice x Catálogo.</p>
+      <div class="card"><h2>Fabricantes do catálogo</h2><p class="cs">Exportações do Portal Único: Catálogo de Operadores Estrangeiros e vínculos fabricante x produto (JSON, CSV ou planilha). Pode enviar os dois arquivos juntos. Usado na Fase Extra · Descrições (invoice x catálogo).</p>
         ${FAB ? `<dl class="kv"><dt>Carregado</dt><dd>${dataHora(FAB.carregadoEm)} por ${esc(nomeUsuario(FAB.carregadoPor))}</dd><dt>Arquivos</dt><dd>${esc((FAB.arquivos || []).join(', '))}</dd><dt>Conteúdo</dt><dd>${FAB.vinculos.length} vínculos · ${FAB.operadores.length} operadores estrangeiros${CAT ? ` · ${(() => { const ativos = CAT.produtos.filter(K.ehAtivo); const com = ativos.filter(p => (C.fabricantes.fabricantesDoProduto(FAB, p.codigo) || []).length).length; return `${com} de ${ativos.length} produtos ativos com fabricante vinculado`; })()}` : ''}</dd></dl>` : '<p class="sm" style="color:var(--err);font-weight:700">Nenhum arquivo de fabricantes carregado.</p>'}
         <div class="drop" id="fDrop" style="margin-top:10px"><h3>Arquivos de fabricantes</h3><div class="hint">Operadores estrangeiros e/ou vínculos com os produtos</div><div id="fRes"></div><div><label class="bt2" style="cursor:pointer">Escolher arquivos<input type="file" hidden id="fIn" multiple accept=".json,.csv,.xlsx,.xls"></label></div></div></div>
       <div class="card"><h2>Consultar código interno</h2><div class="acts"><input class="in" id="cQ" placeholder="Ex.: MLT72R12023" style="max-width:300px"><button class="bt2" id="cB">Consultar</button></div><div id="cRes" style="margin-top:12px"></div></div>

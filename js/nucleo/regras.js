@@ -7,7 +7,7 @@
   const C = (typeof module === 'object' && module.exports) ? Object.assign(module.exports, require('./base.js')) : raiz.Confere;
   const U = C.util, D = C.descricao, K = C.catalogo;
   const { norm, normCod, alnum, num, arred, iguais, fmt, fmtAuto, fmtNcm, ncmLimpa, moedaISO, paisCodigo, paisNome, unidadeBase, INCOTERMS, INCOTERM_COM_FRETE, INCOTERM_COM_SEGURO } = U;
-  const VERSAO_MOTOR = '1.2 (26/11/2026)';
+  const VERSAO_MOTOR = '1.3 (27/11/2026)';
 
   const COM_ARTIGO = { diferimento: 'a planilha de validação do diferimento', invoice: 'a invoice', packing: 'o packing list', bl: 'o BL', ce: 'o CE Mercante', txt: 'o TXT', relatorio: 'o relatório de itens', flexus: 'o arquivo do Flexus', catalogo: 'o Catálogo de Produtos', processo: 'o processo' };
   const listaPt = l => l.length <= 1 ? (l[0] || '') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1];
@@ -958,7 +958,9 @@
         add('FLX-03', { severidade: velho ? 'bloqueante' : 'alerta', campo: 'Versão do produto', encontrado: prodFx, esperado: `produto ${usado.codigo} versão ${usado.versao}`, mensagem: velho ? `Item ${ref}: o Flexus está com a versão ${i.versao} do produto ${i.produto}; a versão mais nova no catálogo é a ${usado.versao}. Atualizar o item no Flexus antes do registro.` : `Item ${ref}: o Flexus está com a versão ${i.versao} do produto ${i.produto}, mais nova que a do catálogo carregado no Confere (versão ${usado.versao}). Carregar o catálogo mais recente do Portal Único e rodar de novo.` });
       }
       // NCM: a do catálogo é a que vale
-      if (usado && i.ncmProduto && i.ncmProduto !== alvo.ncm) add('FLX-04', { campo: 'NCM do produto (Flexus)', encontrado: fmtNcm(i.ncmProduto), esperado: fmtNcm(alvo.ncm), mensagem: `Item ${ref}: o Flexus está com a NCM ${fmtNcm(i.ncmProduto)} no produto; no catálogo o produto ${alvo.codigo} está na NCM ${fmtNcm(alvo.ncm)}.` });
+      // NCM do produto no Flexus x NCM do produto ativo no catálogo (vale também quando o Flexus usa produto antigo)
+      if (!i.ncmProduto) add('FLX-04', { campo: 'NCM do produto (Flexus)', encontrado: 'não informada', esperado: fmtNcm(alvo.ncm), mensagem: `Item ${ref}: NCM do produto não informada no arquivo do Flexus; no catálogo o produto ${alvo.codigo} está na NCM ${fmtNcm(alvo.ncm)}.` });
+      else if (i.ncmProduto !== alvo.ncm) add('FLX-04', { campo: 'NCM do produto (Flexus)', encontrado: fmtNcm(i.ncmProduto), esperado: fmtNcm(alvo.ncm), mensagem: usado ? `Item ${ref}: o Flexus está com a NCM ${fmtNcm(i.ncmProduto)} no produto; no catálogo o produto ${alvo.codigo} está na NCM ${fmtNcm(alvo.ncm)}.` : `Item ${ref}: o produto ${i.produto} usado no Flexus está na NCM ${fmtNcm(i.ncmProduto)}; o produto ativo no catálogo (${alvo.codigo}) está na NCM ${fmtNcm(alvo.ncm)}. Ao trocar o produto no Flexus, a NCM passa a ser ${fmtNcm(alvo.ncm)}.` });
       if (!i.ncmItem) add('FLX-04', { campo: 'NCM do item (DUIMP)', encontrado: 'não informada', esperado: fmtNcm(alvo.ncm), mensagem: `Item ${ref}: NCM do item não informada no arquivo do Flexus.` });
       else if (i.ncmItem !== alvo.ncm) add('FLX-04', { campo: 'NCM do item (DUIMP)', encontrado: fmtNcm(i.ncmItem), esperado: fmtNcm(alvo.ncm), mensagem: `Item ${ref}: o item da DUIMP está com a NCM ${fmtNcm(i.ncmItem)}; no catálogo o produto ${alvo.codigo} está na NCM ${fmtNcm(alvo.ncm)}.` });
     });

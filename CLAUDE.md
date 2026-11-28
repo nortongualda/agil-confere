@@ -38,6 +38,8 @@ Site: https://nortongualda.github.io/agil-confere/
   - `confere_usuario()` libera usuários cadastrados em `confere_acesso`;
   - `confere_master()` libera exclusões e gestão (papel master);
   - os arquivos ficam no bucket `confere` (`processos/<id>/...`).
+  - quem não fez login (papel `anon`) não tem privilégio nas tabelas `confere_*`. Toda tabela nova do Confere precisa de RLS ligado e de `revoke all on table ... from anon` na migração;
+  - depois de mudar o banco, rode o verificador de segurança do Supabase (advisors). Os avisos sobre `confere_usuario`, `confere_master`, `confere_nome` e `confere_processar_catalogo` são esperados: as regras de acesso e o app precisam dessas funções, e elas só respondem sobre o próprio usuário ou conferem o acesso antes de agir.
 - **Tabelas principais:**
   - `confere_processos`;
   - `confere_documentos` (com `extraido` em JSON);

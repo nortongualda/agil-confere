@@ -52,9 +52,21 @@
     // ---------- capa (topo da 1ª página) ----------
     doc.setFillColor(...COR.navy); doc.rect(0, 0, W, 116, 'F');
     doc.addImage(logoB, 'PNG', M, 34, logoW(30), 30);
-    rotulo('Análise documental', W - M - doc.getTextWidth('ANÁLISE DOCUMENTAL') - 9, 42);
-    fonte('bold', 19, [255, 255, 255]); doc.text(limpa(d.titulo), W - M, 66, { align: 'right' });
-    fonte('normal', 9, [159, 208, 247]); doc.text(limpa(d.subtitulo), W - M, 84, { align: 'right' });
+    // título à direita sem invadir o logo: reduz a fonte até 15 e, se ainda não couber, quebra em duas linhas
+    const larTit = W - M - (M + logoW(30) + 24), tit = limpa(d.titulo);
+    let tam = 19; fonte('bold', tam);
+    while (tam > 15 && doc.getTextWidth(tit) > larTit) { tam -= 0.5; fonte('bold', tam); }
+    let lTit = [tit];
+    if (doc.getTextWidth(tit) > larTit) { // duas linhas equilibradas (sem palavra sozinha na segunda)
+      const pal = tit.split(' ');
+      let melhor = null;
+      for (let k = 1; k < pal.length; k++) { const l = [pal.slice(0, k).join(' '), pal.slice(k).join(' ')], m = Math.max(...l.map(x => doc.getTextWidth(x))); if (!melhor || m < melhor[0]) melhor = [m, l]; }
+      lTit = melhor ? melhor[1] : doc.splitTextToSize(tit, larTit).slice(0, 2);
+    }
+    const yTit = lTit.length > 1 ? 54 : 66;
+    rotulo('Análise documental', W - M - doc.getTextWidth('ANÁLISE DOCUMENTAL') - 9, lTit.length > 1 ? 34 : 42);
+    fonte('bold', tam, [255, 255, 255]); lTit.forEach((l, i) => doc.text(l, W - M, yTit + i * (tam + 3), { align: 'right' }));
+    fonte('normal', 9, [159, 208, 247]); doc.text(limpa(d.subtitulo), W - M, lTit.length > 1 ? 96 : 84, { align: 'right' });
     faixa(116, 5);
 
     // ---------- quadro do processo ----------
@@ -82,8 +94,9 @@
     doc.text(pill, M + 10, y + 1);
     doc.setCharSpace(0);
     fonte('normal', 8.6, COR.cinza);
-    doc.text(limpa(d.resumoLinha || ''), M + pw + 10, y + 1);
-    y += 26;
+    const lRes = doc.splitTextToSize(limpa(d.resumoLinha || ''), LARG - pw - 10).slice(0, 3);
+    lRes.forEach((l, i) => doc.text(l, M + pw + 10, y + 1 + i * 11));
+    y += 26 + (lRes.length - 1) * 11;
 
     const comCabecalho = new Set([1]);
     const cabecalho2 = () => {
@@ -109,60 +122,90 @@
     if (d.saudacao) { paragrafo(d.saudacao, { estilo: 'semibold' }); y += 4; }
     if (d.intro) { paragrafo(d.intro); y += 10; }
 
-    // ---------- seções por documento ----------
+    // ---------- seções por documento: cada documento num quadro próprio ----------
+    // barra azul-marinho com o nome do documento e o resumo dos pedidos; contorno em volta de todos os pontos.
+    // Se o quadro passa de página, ele fecha no fim da página e reabre na seguinte com "(continuação)".
     const TAG = { ajustar: ['AJUSTAR', COR.laranja], validar: ['VALIDAR', COR.azul], ok: ['OK', COR.verde], obs: ['OBS.', COR.mudo] };
-    (d.secoes || []).forEach(s => {
-      garante(46);
-      doc.setFillColor(...COR.laranja); doc.rect(M, y - 7, 18, 2.6, 'F');
-      fonte('bold', 11, COR.navy); doc.text(limpa(s.titulo), M + 26, y - 2);
-      y += 18;
+    const BORDA = [189, 201, 214], PAD = 14, HB = 24;
+    const XI = M + PAD, XT = XI + 62, LT = W - M - PAD - XT;
+    let caixa = null;
+    const barra = (titulo, direita, cont) => {
+      const topo = y;
+      doc.setFillColor(...COR.navy); doc.roundedRect(M, topo, LARG, HB, 5, 5, 'F'); doc.rect(M, topo + HB - 6, LARG, 6, 'F');
+      doc.setFillColor(...COR.laranja); doc.rect(XI, topo + 10.7, 10, 2.6, 'F');
+      fonte('bold', 10, [255, 255, 255]); doc.text(limpa(titulo), XI + 17, topo + 15.6);
+      if (cont) { const wt = doc.getTextWidth(limpa(titulo)); fonte('normal', 8, [159, 208, 247]); doc.text('(continuação)', XI + 17 + wt + 6, topo + 15.6); }
+      if (direita && !cont) { fonte('semibold', 7, [159, 208, 247]); doc.setCharSpace(0.6); doc.text(direita, W - M - PAD, topo + 15.4, { align: 'right' }); doc.setCharSpace(0); }
+      return topo;
+    };
+    const contorno = (topo, fundo) => {
+      const lw = doc.getLineWidth();
+      doc.setDrawColor(...BORDA); doc.setLineWidth(0.9); doc.roundedRect(M, topo, LARG, fundo - topo, 5, 5, 'S'); doc.setLineWidth(lw);
+    };
+    const abreCaixa = (s, cont) => { caixa = { s, topo: barra(s.titulo, s.resumo, cont) }; y = caixa.topo + HB + 19; };
+    const fechaCaixa = () => { const fundo = y - 3; contorno(caixa.topo, fundo); caixa = null; y = fundo + 18; };
+    const cabeNaCaixa = h => { if (y + h > LIMITE) { const s = caixa.s; fechaCaixa(); y = novaPagina(); abreCaixa(s, true); } };
+    const resumoSecao = itens => {
+      const n = k => itens.filter(t => typeof t !== 'string' && t.pedido === k).length, aj = n('ajustar'), va = n('validar');
+      if (aj || va) return [aj ? `${aj} AJUSTAR` : '', va ? `${va} VALIDAR` : ''].filter(Boolean).join('  ·  ');
+      return itens.some(t => typeof t !== 'string' && t.pedido === 'ok') ? 'EM CONFORMIDADE' : '';
+    };
+    const medir = (it, ult) => {
+      const t = typeof it === 'string' ? { texto: it, pedido: 'obs' } : it;
+      const texto = limpa(t.texto).replace(/[;.:\s]+$/, '') + (ult ? '.' : ';');
+      fonte('normal', 9.2, COR.texto); const ls = doc.splitTextToSize(texto, LT);
+      fonte('normal', 7.2, COR.mudo); const lb = t.base ? doc.splitTextToSize(limpa('Base: ' + t.base), LT) : [];
+      return { t, ls, lb, h: ls.length * 12.6 + lb.length * 9.5 + 6 };
+    };
+    (d.secoes || []).forEach(sec => {
+      const s = Object.assign({}, sec, { resumo: resumoSecao(sec.itens) });
+      const primeiro = s.itens.length ? medir(s.itens[0], s.itens.length === 1) : { h: 12 };
+      garante(HB + 19 + primeiro.h + 4);
+      abreCaixa(s, false);
       s.itens.forEach((it, i) => {
-        const t = typeof it === 'string' ? { texto: it, pedido: 'obs' } : it;
-        const ult = i === s.itens.length - 1;
-        const texto = limpa(t.texto).replace(/[;.:\s]+$/, '') + (ult ? '.' : ';');
+        const { t, ls, lb, h } = medir(it, i === s.itens.length - 1);
         const [rot, cor] = TAG[t.pedido] || TAG.obs;
-        const XT = M + 62;
-        fonte('normal', 9.2, COR.texto);
-        const ls = doc.splitTextToSize(texto, W - M - XT);
-        fonte('normal', 7.2, COR.mudo);
-        const lb = t.base ? doc.splitTextToSize(limpa('Base: ' + t.base), W - M - XT) : [];
-        garante(ls.length * 12.6 + lb.length * 9.5 + 6);
+        cabeNaCaixa(h);
         fonte('bold', 6.6, [255, 255, 255]); doc.setCharSpace(0.4);
-        doc.setFillColor(...cor); doc.roundedRect(M, y - 8.4, 54, 11.6, 5.8, 5.8, 'F');
-        doc.text(rot, M + 27, y - 0.6, { align: 'center' }); doc.setCharSpace(0);
+        doc.setFillColor(...cor); doc.roundedRect(XI, y - 8.4, 54, 11.6, 5.8, 5.8, 'F');
+        doc.text(rot, XI + 27, y - 0.6, { align: 'center' }); doc.setCharSpace(0);
         fonte('normal', 9.2, COR.texto);
         ls.forEach(l => { doc.text(l, XT, y); y += 12.6; });
         if (lb.length) { fonte('normal', 7.2, COR.mudo); lb.forEach(l => { doc.text(l, XT, y - 2); y += 9.5; }); }
         y += 5;
       });
-      y += 8;
+      fechaCaixa();
     });
 
-    // ---------- totais confrontados ----------
+    // ---------- totais confrontados (quadro próprio, inteiro numa página) ----------
     const tt = d.totais;
     if (tt && tt.linhas && tt.linhas.length) {
-      garante(90);
-      doc.setFillColor(...COR.laranja); doc.rect(M, y - 7, 18, 2.6, 'F');
-      fonte('bold', 11, COR.navy); doc.text('CONFERÊNCIA DE TOTAIS', M + 26, y - 2);
-      y += 12;
       fonte('normal', 7.6, COR.cinza);
       const nota = tt.referencia === 'txt' ? 'Referência: TXT, utilizado no registro da DUIMP. Diferenças de até US$ 1,00 no valor e até 1 kg nos pesos são consideradas arredondamento.' : 'Referência: invoice. Diferenças de até US$ 1,00 no valor e até 1 kg nos pesos são consideradas arredondamento.';
-      doc.splitTextToSize(nota, LARG).forEach(l => { doc.text(l, M, y); y += 10; });
+      const ln = doc.splitTextToSize(nota, LARG - 2 * PAD);
+      garante(HB + 16 + ln.length * 10 + (tt.linhas.length + 1) * 27 + PAD);
+      const topo = barra('CONFERÊNCIA DE TOTAIS', '', false);
+      const pgTopo = doc.getCurrentPageInfo().pageNumber;
+      y = topo + HB + 15;
+      fonte('normal', 7.6, COR.cinza);
+      ln.forEach(l => { doc.text(l, XI, y); y += 10; });
       y += 2;
       const NOMES = { txt: 'TXT', invoice: 'Invoice', packing: 'Packing list', bl: 'HBL' };
       const fm = (l, v) => v == null ? '—' : l.chave === 'qtd' ? fmtN(v, 5) : l.chave === 'volumes' ? fmtN(v, 0) : fmtN(v, l.unidade === 'kg' ? 4 : 2, true);
       const corpo = tt.linhas.map(l => [l.nome].concat(tt.documentos.map(dc => { const r = l.porDoc[dc]; return r ? fm(l, r.valor) + (r.dif && Math.abs(r.dif) > 1e-9 && dc !== l.base ? `\n(${r.dif > 0 ? '+' : ''}${fm(l, r.dif)})` : '') : '—'; })).concat([Object.values(l.porDoc).every(r => r.ok) ? 'Confere' : 'Validar']));
       doc.autoTable({
-        startY: y, margin: { left: M, right: M, top: TOPO2, bottom: 110 },
+        startY: y, margin: { left: XI, right: M + PAD, top: TOPO2, bottom: 110 },
         head: [['Total'].concat(tt.documentos.map(dc => NOMES[dc] + (dc === tt.referencia ? ' (ref.)' : ''))).concat(['Situação'])],
         body: corpo.map(r => r.map(limpa)),
         styles: { font: 'Mont', fontStyle: 'normal', fontSize: 7.6, cellPadding: 4, textColor: COR.texto, lineColor: COR.linha, lineWidth: 0.4, halign: 'right' },
-        headStyles: { font: 'Mont', fontStyle: 'bold', fillColor: COR.navy, textColor: [255, 255, 255], fontSize: 7.4, halign: 'right' },
+        headStyles: { font: 'Mont', fontStyle: 'bold', fillColor: [232, 239, 246], textColor: COR.navy, fontSize: 7.4, halign: 'right' },
         columnStyles: { 0: { halign: 'left', fontStyle: 'semibold' } },
         didParseCell: c => { if (c.section === 'body' && c.column.index === c.table.columns.length - 1) { c.cell.styles.halign = 'center'; c.cell.styles.fontStyle = 'bold'; c.cell.styles.textColor = c.cell.raw === 'Confere' ? COR.verde : COR.laranja; } if (c.section === 'head' && c.column.index === 0) c.cell.styles.halign = 'left'; },
         didDrawPage: () => cabecalho2()
       });
-      y = doc.lastAutoTable.finalY + 22;
+      const fundo = doc.lastAutoTable.finalY + PAD;
+      if (doc.getCurrentPageInfo().pageNumber === pgTopo) contorno(topo, fundo);
+      y = fundo + 18;
     }
 
     // ---------- observações ----------
@@ -182,10 +225,9 @@
 
     // ---------- detalhamento por item ----------
     if (d.detalhes && d.detalhes.length) {
-      garante(70);
-      doc.setFillColor(...COR.laranja); doc.rect(M, y - 7, 18, 2.6, 'F');
-      fonte('bold', 11, COR.navy); doc.text('DETALHAMENTO POR ITEM', M + 26, y - 2);
-      y += 10;
+      garante(80);
+      barra('DETALHAMENTO POR ITEM', '', false);
+      y += HB;
       doc.autoTable({
         startY: y, margin: { left: M, right: M, top: TOPO2, bottom: 110 },
         head: [['Item', 'Documento', 'Campo', ...(d.rotulos || ['Encontrado', 'Esperado'])]],

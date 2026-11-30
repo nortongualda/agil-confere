@@ -88,14 +88,14 @@ A ordem das abas e os nomes estão em `FASES`, `FASE_NUM` e `ORDEM` em `app.js`.
   - Na reanálise, decisão, observação do cliente e resposta do cliente são herdadas pela "assinatura" da divergência (`assinaturas()` em `app.js`).
   - Num tópico, a decisão só é herdada se todos os itens já tinham a mesma decisão.
 - **Tratamento dentro do processo:** ocorrências e alertas de catálogo são tratados dentro da página do processo. As telas Ocorrências e Alertas saíram do menu a pedido do Norton.
-- **O que vai para o cliente:** regras internas (`INTERNAS` em `regras.js`) nunca vão para o PDF nem para a planilha. O que vai é escolhido pelo analista (`incluir_pdf`).
+- **O que vai para o cliente:** regras internas (`INTERNAS` em `regras.js`) nunca vão para o PDF nem para a planilha. O que vai é escolhido pelo analista (`incluir_pdf`). No PDF, cada documento sai num quadro próprio (barra com o nome e o resumo de AJUSTAR/VALIDAR); quadro que passa de página reabre com "(continuação)".
 
 ## Como mexer nas regras
 
 1. Adicione a regra na tabela `REGRAS` de `regras.js`: código, título, documento, severidade, base legal e fases (use as chaves internas).
 2. Crie uma migração inserindo a regra em `confere_regras`. As fases vão como array com as chaves internas.
 3. Ponha o texto do problema em `PROBLEMA`, usado no título do tópico; se a regra pede confirmação ao cliente, inclua em `VALIDAR`.
-4. Para regras da Fase Extra ou do Flexus, inclua o nome curto em `TIPO_F2` (`app.js`), que alimenta o filtro por tipo de verificação.
+4. Para regras da Fase Extra ou do Flexus, inclua o nome curto em `TIPO_F2` (`app.js`), que alimenta o filtro por tipo da tela Ocorrências (fora do menu). Na página da análise o filtro é só por severidade: os botões por tipo de verificação saíram a pedido do Norton.
 5. Suba `VERSAO_MOTOR` em `regras.js`.
 
 ## Armadilhas conhecidas

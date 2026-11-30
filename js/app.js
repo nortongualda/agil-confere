@@ -666,9 +666,9 @@
       <div class="novo"><label class="f">Ref. cliente (IP) *</label><input class="in" id="nRc" placeholder="026B/2026"></div><div class="novo"><label class="f">Ref. Ágil</label><input class="in" id="nRa" placeholder="AGIM4407-26"></div></div></div>
       <div class="card"><h2><span class="n">2</span>Fase</h2><div class="fase">
       <label class="on"><input type="radio" name="fase" value="pre_alerta" checked><b>Fase 1 · Pré-alerta</b><small>Invoice, packing list e BL recebidos do cliente: exigências do Regulamento Aduaneiro, conferência entre os documentos e situação de cada item no catálogo.</small></label>
-      <label><input type="radio" name="fase" value="pre_registro"><b>Fase 2 · Pré-registro</b><small>TXT do TOTVS, invoice e/ou packing list finais e validação do diferimento de ICMS: conciliação item a item (NCM, quantidades, valores, pesos, descrições) contra o catálogo vigente.</small></label></div></div>
+      <label><input type="radio" name="fase" value="pre_registro"><b>Fase 2 · Pré-registro</b><small>TXT do TOTVS, invoice e/ou packing list finais e validação do diferimento de ICMS: conciliação item a item (NCM, quantidades, valores, pesos, descrições) contra o catálogo vigente.</small></label>
       <label><input type="radio" name="fase" value="flexus"><b>Fase 3 · Double Check Flexus</b><small>Itens da DUIMP exportados do Flexus contra o Catálogo de Produtos vigente: produto e versão mais nova do catálogo e NCM. Conferência interna, sem PDF para o cliente.</small></label>
-      <label><input type="radio" name="fase" value="invoice_catalogo"><b>Fase Extra · Descrições</b><small>Só a invoice: cada item contra o Catálogo de Produtos vigente (NCM, descrição e fabricante vinculado). Aponta qualquer diferença, inclusive de acento, pontuação ou maiúsculas.</small></label>
+      <label><input type="radio" name="fase" value="invoice_catalogo"><b>Fase Extra · Descrições</b><small>Só a invoice: cada item contra o Catálogo de Produtos vigente (NCM, descrição e fabricante vinculado). Aponta qualquer diferença, inclusive de acento, pontuação ou maiúsculas.</small></label></div></div>
       <div class="card"><h2><span class="n">3</span>Documentos</h2><p class="cs">Arraste os arquivos em qualquer quadro; o sistema reconhece o tipo pelo conteúdo.</p><div class="drops" id="drops"></div>
       <div class="prog" id="catInfo"></div></div>
       <div class="acts"><button class="bt" id="bRodar">Rodar análise</button><span class="prog" id="prog"></span></div>`;
@@ -935,12 +935,7 @@
   const TIPO_F2 = { 'ICA-00': 'Código interno', 'ICA-01': 'NCM', 'ICA-02': 'Descrição', 'ICA-03': 'Fabricante', 'ICA-04': 'Vínculo de fabricante no catálogo', 'ICA-05': 'Catálogo com caracteres corrompidos', 'CAT-01': 'Cadastro no catálogo', 'CAT-02': 'Cadastro no catálogo', 'CAT-03': 'Cadastro no catálogo', 'FLX-01': 'Cadastro no catálogo', 'FLX-02': 'Produto do catálogo', 'FLX-03': 'Versão do produto', 'FLX-04': 'NCM', 'FLX-05': 'Mais de um produto ativo' };
   // tipo de verificação de uma ocorrência (para o filtro): na fase 2 nomes curtos; nas demais, o título da regra
   const tipoOc = (o, fase) => o.regra === 'ICA-03' && /pa[ií]s/i.test(o.campo || '') ? ['F2:pais', 'País do fabricante'] : (fase === 'invoice_catalogo' || /^(ICA|FLX)-/.test(o.regra)) && TIPO_F2[o.regra] ? ['F2:' + TIPO_F2[o.regra], TIPO_F2[o.regra]] : [o.regra, o.titulo || o.regra];
-  function chipsTipo(lista, fase, marcados) {
-    const m = new Map();
-    lista.forEach(o => { const [k, t] = tipoOc(o, fase); if (!m.has(k)) m.set(k, { t, n: 0 }); m.get(k).n++; });
-    if (m.size < 2 && !marcados.size) return '';
-    return `<div class="tipos"><span class="sm mut">Tipo de verificação:</span>${[...m.entries()].sort((a, b) => a[1].t.localeCompare(b[1].t, 'pt')).map(([k, v]) => `<button class="chip${marcados.has(k) ? ' on' : ''}" data-tipo="${esc(k)}">${esc(v.t)} <span>${v.n}</span></button>`).join('')}${marcados.size ? '<button class="bt3" data-tipo="">limpar</button>' : ''}</div>`;
-  }
+
   // tópico (a mesma verificação em vários itens): a lista dos itens fica recolhida dentro da ocorrência
   const refItem = v => { const t = String(v || ''); return t.startsWith('nº ') ? '#' + t.slice(3) : t; };
   function tabelaTopico(o, fase, ctx) {
@@ -1404,7 +1399,7 @@
     $('#decisao').onclick = e => { const b = e.target.closest('[data-d]'); if (b) decidir(b.dataset.d); if (e.target.id === 'bDec') { a.decisao = null; desenharDecisao(); } };
     desenharDecisao();
     // ocorrências
-    const filtros = { sev: '', so: false, aceitas: false, tipos: new Set() };
+    const filtros = { sev: '', so: false, aceitas: false };
     // contexto dos tópicos: itens da análise (comparativo de NCM) e observações do cliente importadas da planilha
     const ctxOc = { itens: r.itens || [], obs: new Map() };
     try { (await dados(sb.from('confere_analise_itens').select('codigo_interno,obs_cliente').eq('analise_id', a.id))).forEach(x => { if (x.obs_cliente) ctxOc.obs.set(U.normCod(x.codigo_interno), x.obs_cliente); }); } catch (e) { /* sem observações */ }
@@ -1412,16 +1407,14 @@
       // aceitas com "Seguir" saem da lista; ficam acessíveis pela caixa "mostrar as aceitas"
       const nAc = ocs.filter(o => o.decisao === 'seguir').length;
       const tab = $('.tabs2 [data-t=oc]'); if (tab) tab.textContent = `Ocorrências (${ocs.length - nAc}${nAc ? ` · ${nAc} aceita${nAc > 1 ? 's' : ''}` : ''})`;
-      const base = ocs.filter(o => (!filtros.sev || o.severidade === filtros.sev) && (!filtros.so || !o.decisao) && (filtros.aceitas || o.decisao !== 'seguir'));
-      const l = base.filter(o => !filtros.tipos.size || filtros.tipos.has(tipoOc(o, a.fase)[0]));
+      const l = ocs.filter(o => (!filtros.sev || o.severidade === filtros.sev) && (!filtros.so || !o.decisao) && (filtros.aceitas || o.decisao !== 'seguir'));
       const grupos = R.SECOES.map(([k, t]) => [k, t, l.filter(o => o.documento === k)]).filter(g => g[2].length);
-      $('#tOc').innerHTML = `<div class="acts" style="margin-bottom:6px"><select class="in" id="fSev" style="max-width:190px"><option value="">Todas as severidades</option><option value="bloqueante">Bloqueantes</option><option value="alerta">Alertas</option><option value="info">Informativos</option></select><label class="sm"><input type="checkbox" id="fSo" ${filtros.so ? 'checked' : ''}> só sem decisão</label>${nAc ? `<label class="sm"><input type="checkbox" id="fAc" ${filtros.aceitas ? 'checked' : ''}> mostrar as aceitas com Seguir (${nAc})</label>` : ''}</div>${chipsTipo(base, a.fase, filtros.tipos)}` +
+      $('#tOc').innerHTML = `<div class="acts" style="margin-bottom:6px"><select class="in" id="fSev" style="max-width:190px"><option value="">Todas as severidades</option><option value="bloqueante">Bloqueantes</option><option value="alerta">Alertas</option><option value="info">Informativos</option></select><label class="sm"><input type="checkbox" id="fSo" ${filtros.so ? 'checked' : ''}> só sem decisão</label>${nAc ? `<label class="sm"><input type="checkbox" id="fAc" ${filtros.aceitas ? 'checked' : ''}> mostrar as aceitas com Seguir (${nAc})</label>` : ''}</div>` +
         (grupos.length ? grupos.map(([k, t, g]) => `<div class="grp-doc">${esc(t)}</div>` + g.map(o => cartaoOcorrencia(o, o.status === 'substituida' ? '<span class="badge" style="background:#eee;color:#777">substituída por análise mais nova</span>' : '', a.fase, ctxOc)).join('')).join('') : '<div class="empty">Nenhuma ocorrência com estes filtros.</div>') + quadroTotais(r.totais);
       $('#fSev').value = filtros.sev;
       $('#fSev').onchange = () => { filtros.sev = $('#fSev').value; desenharOc(); };
       $('#fSo').onchange = () => { filtros.so = $('#fSo').checked; desenharOc(); };
       if ($('#fAc')) $('#fAc').onchange = () => { filtros.aceitas = $('#fAc').checked; desenharOc(); };
-      $$('#tOc [data-tipo]').forEach(b => b.onclick = () => { const k = b.dataset.tipo; if (!k) filtros.tipos.clear(); else if (filtros.tipos.has(k)) filtros.tipos.delete(k); else filtros.tipos.add(k); desenharOc(); });
     };
     // clique num item da lista de um tópico: abre o detalhe do item (descrições lado a lado)
     $('#tOc').addEventListener('click', e => {

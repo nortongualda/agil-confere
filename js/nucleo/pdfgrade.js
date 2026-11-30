@@ -182,6 +182,14 @@
     return cols;
   }
   const linhaDeDados = l => l.toks.filter(t => ehNumero(t.t) && /[.,]\d/.test(t.t)).length >= 2;
+  // linha "RÓTULO: valor" do cabeçalho do documento ("COUNTRY OF PRECEDENCE: CHINA") nunca é título de coluna,
+  // mesmo encostada na tabela
+  function linhaDeCampo(l, V) {
+    const chs = pedacos(l, V);
+    if (!chs.length) return false;
+    const m = /^([^:：]{2,48})[:：]/.exec(chs[0].t);
+    return !!m && RE_CAMPO.test(norm(m[1])) && (chs.length > 1 || /[:：]\s*\S/.test(chs[0].t));
+  }
   function acharCabecalhoTabela(L, V, H) {
     let melhor = null;
     for (let i = 0; i < L.length; i++) {
@@ -193,7 +201,7 @@
           if (l.y0 - ant.y1 > 0.9 * Math.max(l.h, ant.h)) break;
           if (temReguaH(H, ant.y1 - 0.3, l.y0 + 0.3, Math.min(ant.toks[0].x0, l.toks[0].x0), Math.max(ant.toks[ant.toks.length - 1].x1, l.toks[l.toks.length - 1].x1))) break;
         }
-        if (linhaDeDados(l)) break;
+        if (linhaDeDados(l) || linhaDeCampo(l, V)) break;
         grupo.push(l);
         const cols = colunasDoGrupo(grupo, V);
         const chaves = new Set(cols.map(c => c.chave).filter(Boolean));

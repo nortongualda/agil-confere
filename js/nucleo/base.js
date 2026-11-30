@@ -377,7 +377,7 @@
   }
   function lerTabela(linhas, cab) {
     const c = cab.cols, itens = [];
-    let totais = null, brancas = 0;
+    let totais = null, brancas = 0, semRotulo = null;
     for (let r = cab.r + 1; r < linhas.length; r++) {
       const row = linhas[r] || [];
       const g = k => c[k] == null ? '' : row[c[k]];
@@ -390,7 +390,10 @@
       }
       const qtd = num(g('qtd'));
       const desc = cel(g('descricao')).trim(), cod = cel(g('codigo')).trim();
+      if (qtd != null && !desc && !cod && itens.length && !semRotulo && ['pesoLiq', 'pesoBruto', 'total'].some(k => num(g(k)) != null))
+        semRotulo = { rotulo: '(linha de totais sem rótulo)', linha: r + 1, qtd, pesoLiq: num(g('pesoLiq')), pesoBruto: num(g('pesoBruto')), total: num(g('total')) };
       if (qtd == null || (!desc && !cod)) continue;
+      semRotulo = null; // depois dela veio item: não era a linha de totais
       // PDF/OCR: número do item colado na NCM ("63 85332120")
       let ncmTxt = cel(g('ncm')).trim(), seq = num(g('seq'));
       const mNcm = /(?:^|\s)(\d{4}\.?\d{2}\.?\d{2})$/.exec(ncmTxt);
@@ -401,6 +404,15 @@
         qtd, unidade: cel(g('unidade')).trim(), preco: num(g('preco')), pesoLiq: num(g('pesoLiq')), pesoBruto: num(g('pesoBruto')),
         total: num(g('total')), po: cel(g('po')).trim()
       });
+    }
+    // totais impressos sem a palavra TOTAL logo abaixo dos itens (ex.: Hexing 034C/2026): só valem se
+    // algum campo bater com a soma dos itens, para não confundir com item sem descrição
+    const vazioTot = t => !t || ['qtd', 'pesoLiq', 'pesoBruto', 'total'].every(k => t[k] == null);
+    if (semRotulo && vazioTot(totais)) {
+      const s = k => itens.reduce((a, i) => a + (i[k] || 0), 0);
+      const bate = (semRotulo.qtd != null && Math.abs(semRotulo.qtd - s('qtd')) < 0.5) || (semRotulo.pesoLiq != null && Math.abs(semRotulo.pesoLiq - s('pesoLiq')) <= 1)
+        || (semRotulo.pesoBruto != null && Math.abs(semRotulo.pesoBruto - s('pesoBruto')) <= 1) || (semRotulo.total != null && Math.abs(semRotulo.total - s('total')) <= 1);
+      if (bate) totais = semRotulo;
     }
     return { itens, totais };
   }

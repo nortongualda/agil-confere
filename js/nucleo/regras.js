@@ -7,7 +7,7 @@
   const C = (typeof module === 'object' && module.exports) ? Object.assign(module.exports, require('./base.js')) : raiz.Confere;
   const U = C.util, D = C.descricao, K = C.catalogo;
   const { norm, normCod, alnum, num, arred, iguais, fmt, fmtAuto, fmtNcm, ncmLimpa, moedaISO, paisCodigo, paisNome, unidadeBase, INCOTERMS, INCOTERM_COM_FRETE, INCOTERM_COM_SEGURO } = U;
-  const VERSAO_MOTOR = '1.4 (27/11/2026)';
+  const VERSAO_MOTOR = '1.5 (02/12/2026)';
 
   const COM_ARTIGO = { diferimento: 'a planilha de validação do diferimento', invoice: 'a invoice', packing: 'o packing list', bl: 'o BL', ce: 'o CE Mercante', txt: 'o TXT', relatorio: 'o relatório de itens', flexus: 'o arquivo do Flexus', catalogo: 'o Catálogo de Produtos', processo: 'o processo' };
   const listaPt = l => l.length <= 1 ? (l[0] || '') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1];
@@ -336,7 +336,15 @@
       A.add('INV-10', { campo: 'Frete internacional', encontrado: 'não destacado', esperado: tf ? `${dinheiro(mf, tf)} (valor do TXT)` : 'valor do frete', mensagem: `Incoterm ${c.incoterm} inclui o frete no preço, mas a fatura não destaca o valor do frete${tf ? ` (TXT informa ${dinheiro(mf, tf)})` : ''}.`, sugestao: `Visto que a operação é ${c.incoterm}, destacar na invoice o valor do frete internacional${tf ? ` (${dinheiro(mf, tf)}, conforme TXT)` : ''}.` });
     }
     if (c.incoterm && INCOTERM_COM_SEGURO.includes(c.incoterm) && !(c.seguro && c.seguro.valor)) A.add('INV-10', { campo: 'Seguro', encontrado: 'não destacado', mensagem: `Incoterm ${c.incoterm} inclui o seguro, mas a fatura não destaca o valor do seguro.`, sugestao: `Visto que a operação é ${c.incoterm}, destacar na invoice o valor do seguro.` });
-    A.add('INV-13', { campo: 'Assinatura', encontrado: 'não verificável em planilha', mensagem: 'A planilha não permite verificar a assinatura do exportador.', sugestao: 'Enviar a via final da invoice assinada pelo exportador.', acao: 'ciente_ok' });
+    // assinatura: no PDF com texto, carimbo ou assinatura aparecem como imagem; achou, não há ocorrência
+    if (c.assinatura !== 'imagem') {
+      const [enc, msg] = ({
+        sem_imagem: ['sem assinatura ou carimbo no PDF', 'Não encontramos assinatura ou carimbo do exportador na invoice.'],
+        escaneado: ['documento escaneado', 'Invoice escaneada: conferir no documento a assinatura do exportador.'],
+        planilha: ['não verificável em planilha', 'A planilha não permite verificar a assinatura do exportador.']
+      })[c.assinatura] || ['não verificado', 'Não foi possível verificar a assinatura do exportador neste arquivo.'];
+      A.add('INV-13', { campo: 'Assinatura', encontrado: enc, mensagem: msg, sugestao: 'Enviar a via final da invoice assinada pelo exportador.', acao: 'ciente_ok' });
+    }
   }
 
   /* ---------------- packing list ---------------- */
@@ -574,6 +582,18 @@
     lista.forEach(i => { const k = chaveFn(i); if (!m.has(k)) m.set(k, []); m.get(k).push(i); });
     return m;
   }
+  // tira da descrição o próprio código do item, em qualquer posição e com ou sem rótulo ("REF 2070101017",
+  // "... HXAP1000R31092 CPFL"): o código não é conteúdo da descrição, então não conta como diferença
+  function semCodigoItem(texto, codigos) {
+    let t = String(texto || '');
+    [...new Set((codigos || []).map(c => String(c || '').replace(/[^A-Za-z0-9]/g, '')).filter(c => c.length >= 4))].forEach(c => {
+      const corpo = c.split('').map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\-_./]?');
+      const rot = '(?:\\b(?:REF(?:ERENCE|ERENCIA|ERÊNCIA)?|C[OÓ]D(?:IGO)?|P\\/?N|PART\\s*N(?:O|UMBER)?|ITEM)\\b\\.?\\s*(?:N[O°º.]*\\s*)?[:#]?\\s*)?';
+      const re = new RegExp('[\\s,;\\-–:(]*' + rot + '(?<![A-Za-z0-9])' + corpo + '(?![A-Za-z0-9])[\\s)]*', 'gi');
+      t = t.replace(re, ' ');
+    });
+    return t.replace(/\s+/g, ' ').replace(/^[\s\-–:,;.]+|[\s\-–:,;]+$/g, '').trim();
+  }
   function conciliarItens(x) {
     const { inv, pkl, tp, rel, cat, A, f3 } = x;
     const mapa = new Map();
@@ -588,6 +608,7 @@
     });
     if (tp) agregar(tp.itens, i => normCod(i.codigo)).forEach(l => {
       const o = pega(l[0].codigo);
+      if (String(l[0].codigo || '').trim()) o.codigo = String(l[0].codigo).trim(); // o código do TXT não quebra de linha como o do PDF
       o.txt = { linhas: l, seqs: l.map(i => i.seq), ncms: [...new Set(l.map(i => i.ncm).filter(Boolean))], qtd: soma(l, 'qtd'), precos: [...new Set(l.map(i => arred(i.precoUnit, 6)).filter(v => v != null))], valor: soma(l, 'valor'), pesoLiq: soma(l, 'pesoLiq'), unidades: [...new Set(l.map(i => i.unidade).filter(Boolean))], pos: [...new Set(l.map(i => i.po).filter(Boolean))], descricoes: [...new Set(l.map(i => i.descricao))], descricao: l[0].descricao, origens: [...new Set(l.map(i => i.paisOrigem).filter(Boolean))], exs: l.map(i => i.exNcm), moedas: [...new Set(l.map(i => moedaISO(i.moeda) || i.moeda).filter(Boolean))], fabricantes: [...new Set(l.map(i => i.codFabricante).filter(Boolean))], aliqII: l[0].aliqII };
     });
     if (rel) agregar(rel.itens, i => normCod(i.codigo)).forEach(l => {
@@ -597,6 +618,11 @@
     if (x.dif) agregar(x.dif.itens, i => normCod(i.codigo)).forEach(l => { const o = mapa.get(normCod(l[0].codigo)); if (o) o.dif = { linhas: l.map(i => i.linha), ncms: [...new Set(l.map(i => i.ncm).filter(Boolean))], diferimento: l[0].diferimento, pct: pctDiferimento(l[0].diferimento), finalidade: l[0].finalidade, protocolo: l[0].protocolo, ex: l[0].ex, textoEx: l[0].textoEx, descricao: l[0].descricao, variantes: new Set(l.map(i => [ncmLimpa(i.ncm), i.diferimento, i.finalidade, i.ex].join('|'))).size }; });
     const itens = [];
     mapa.forEach(o => {
+      // sem TXT, mostra o código como está no catálogo (o do PDF pode vir quebrado em duas linhas: "HXAP1000R3109 2-CPFL")
+      if (!o.txt && cat && !o.codigo.startsWith('#') && /\s/.test(o.codigo)) {
+        const q0 = K.consultarCatalogo(cat, o.codigo), ci = q0 && q0.produto && (q0.produto.codigosInterno || []).find(c => normCod(c) === o.chave);
+        if (ci) o.codigo = ci;
+      }
       const cod = o.codigo, ref = cod.startsWith('#') ? `nº ${cod.slice(1)}` : cod;
       const add = (regra, obj) => { const a = A.add(regra, Object.assign({ item: ref }, obj)); return a; };
       // presença
@@ -713,8 +739,9 @@
       }
       // TXT x catálogo: a descrição que vai para a DUIMP tem de ser a do catálogo (mesmas tolerâncias da fase extra)
       if (o.txt && o.cat && o.cat.produto) {
-        const dc = K.descricaoSemCodigo(o.cat.produto, cod);
-        const dTxt = espacos(o.txt.descricao).replace(new RegExp('^' + cod.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[-–:]\\s*', 'i'), '');
+        const codsItem = [cod, ...(o.cat.produto.codigosInterno || [])];
+        const dc = semCodigoItem(K.descricaoSemCodigo(o.cat.produto, cod), codsItem);
+        const dTxt = semCodigoItem(espacos(o.txt.descricao).replace(new RegExp('^' + cod.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[-–:]\\s*', 'i'), ''), codsItem);
         if (dTxt && dc) {
           let c = compararTexto(dc, dTxt, true);
           const corrompidoTxt = temCorrompido(o.txt.descricao);
@@ -1176,6 +1203,6 @@
   const baseDe = o => { const b = String((o && (o.base || o.base_legal)) || '').trim(); return !b || /^(Controle interno|Conferência)/i.test(b) ? POP : b; };
 
   REGRAS.forEach(r => { r.interna = INTERNAS.has(r.codigo) || r.documento === 'relatorio'; });
-  C.regras = { compararTexto, tokensCanonicos, agruparTopicos, PROBLEMA, especificacoes, especificacoesDivergentes, camposMaquinaFaltando, REGRAS, MAPA, DOCS, COM_ARTIGO, SECOES, ACOES, PESO_SEV, VERSAO_MOTOR, POP, LIM, limValor, analisar, montarParecer, pedidoDe, baseDe, fmtCnpj, incluirPorPadrao, fecha: (t, ult) => String(t).replace(/[;.:\s]+$/, '') + (ult ? '.' : ';') };
+  C.regras = { compararTexto, semCodigoItem, tokensCanonicos, agruparTopicos, PROBLEMA, especificacoes, especificacoesDivergentes, camposMaquinaFaltando, REGRAS, MAPA, DOCS, COM_ARTIGO, SECOES, ACOES, PESO_SEV, VERSAO_MOTOR, POP, LIM, limValor, analisar, montarParecer, pedidoDe, baseDe, fmtCnpj, incluirPorPadrao, fecha: (t, ult) => String(t).replace(/[;.:\s]+$/, '') + (ult ? '.' : ';') };
   C.analisar = analisar;
 })(typeof self !== 'undefined' ? self : this);

@@ -80,8 +80,10 @@ A ordem das abas e os nomes estão em `FASES`, `FASE_NUM` e `ORDEM` em `app.js`.
   - trata número e unidade por extenso como iguais ("cinco por cento" = "5%", "volts" = "V");
   - ponto ou vírgula entre números conta como erro ("3,6" é diferente de "3.6");
   - "XXXXXX" no catálogo aceita o valor preenchido no outro documento.
+  - na comparação TXT x catálogo (DSC-01), o próprio código do item não conta como diferença, em qualquer posição e com ou sem rótulo ("REF 2070101017", "(2060501441)") (`semCodigoItem`).
 - **Especificações técnicas** (`especificacoes` e `especificacoesDivergentes`): valores com unidade são convertidos ("1.000 V" = "1 kV"; "0,1 uF" = "100 nF"). É divergência quando, para a mesma grandeza, nenhum valor coincide.
 - **Máquinas e equipamentos** (DSC-03): são os itens cujo cadastro no catálogo traz ano de fabricação ou número de série. A invoice precisa ter marca, modelo, ano e série, e valor genérico ("XXXX") não conta.
+- **Assinatura da invoice (INV-13):** no PDF com texto, carimbo ou assinatura aparecem como imagem desenhada fora do topo da página (`imagensDaPagina` em `leitorpdf.js`, `assinaturaNoPdf` em `app.js`); achou, não há ocorrência. Planilha e documento escaneado não permitem verificar.
 - **Diferimento de ICMS:** percentual diferente de 100% gera alerta (0% significa recolhimento do ICMS).
 - **Tópicos** (`agruparTopicos`): a mesma verificação em 2 ou mais itens vira uma ocorrência só, com a lista em `detalhes.itens`. NCM divergente (ITM-02) junta todos os documentos num tópico só, na seção do catálogo. Os contadores de bloqueantes e alertas contam tópicos.
 - **Decisões:** Seguir ou Não seguir em cada ocorrência; a aceita (Seguir) sai da lista.

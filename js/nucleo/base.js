@@ -262,10 +262,25 @@
       for (let c = 0; c < row.length; c++) {
         const t = cel(row[c]).trim();
         if (!t || t.length > 70 || t.includes('\n')) continue;
-        const dir = [];
-        for (let k = c + 1; k < row.length; k++) if (!vazio(row[k])) dir.push(row[k]);
+        const dir = [], dirIdx = [];
+        for (let k = c + 1; k < row.length; k++) if (!vazio(row[k])) { dir.push(row[k]); dirIdx.push(k); }
         if (/[:：]$/.test(t)) {
           let vals = dir, abaixo = false;
+          // valor que quebrou de linha no PDF (ex.: "PO 030888,'PO 030203,'PO" + "030321" na linha de baixo):
+          // junta a linha seguinte quando o valor termina incompleto e a linha de baixo só tem texto na mesma coluna
+          if (dir.length && typeof dir[0] === 'string' && /([,;\/&'\-–]|\b(PO|P\.O\.?|NO\.?|NR\.?))\s*$/i.test(dir[0].trim())) {
+            let v = dir[0].trim();
+            for (let k = r + 1; k < Math.min(lim, r + 3); k++) {
+              const lin = linhas[k] || [];
+              const cheias = lin.map((x, i) => vazio(x) ? -1 : i).filter(i => i >= 0 && i >= c);
+              if (cheias.length !== 1 || cheias[0] !== dirIdx[0]) break;
+              const b = cel(lin[cheias[0]]).trim();
+              if (!b || /[:：]$/.test(b) || b.length > 60) break;
+              v = v + ' ' + b;
+              if (!/([,;\/&'\-–]|\b(PO|P\.O\.?|NO\.?|NR\.?))\s*$/i.test(b)) break;
+            }
+            if (v !== dir[0].trim()) vals = [v].concat(dir.slice(1));
+          }
           if (!vals.length) {
             for (let k = r + 1; k < Math.min(lim, r + 3); k++) {
               const b = cel((linhas[k] || [])[c]).trim();

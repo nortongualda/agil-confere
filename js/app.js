@@ -429,6 +429,14 @@
     pre_alerta: [['invoice', 'Invoice', 'PDF (com texto ou escaneado), imagem ou planilha. Se o packing list (ou o BL) vier no mesmo arquivo ou em outra aba, é lido junto.'], ['packing', 'Packing list', 'Envie aqui se vier em arquivo separado.'], ['bl', 'BL (draft ou original)', 'PDF, imagem ou planilha.']],
     pre_registro: [['txt', 'TXT do TOTVS', 'Arquivo .txt gerado no ERP da Eletra (layout SIGAEIC).'], ['invoice', 'Invoice final', 'PDF, imagem ou planilha. Packing list no mesmo arquivo é lido junto.'], ['packing', 'Packing list final', 'Envie aqui se vier em arquivo separado.'], ['diferimento', 'Validação do diferimento de ICMS', 'Planilha de validação do diferimento (.xlsx).']]
   };
+  // invoice em PDF: assinatura ou carimbo aparecem como imagem fora do topo da página (o topo costuma ter o logo)
+  function assinaturaNoPdf(L) {
+    if (L.ocr || L.ia) return 'escaneado';
+    const seg = (L.segmentos || []).find(sg => sg.titulo === 'invoice');
+    const pgs = seg && seg.paginas && seg.paginas.length ? seg.paginas : (L.imagens || []).map(p => p.numero);
+    const caixas = (L.imagens || []).filter(p => pgs.includes(p.numero)).flatMap(p => p.caixas || []);
+    return caixas.some(b => b.y0 > 0.2 && (b.x1 - b.x0) * (b.y1 - b.y0) < 0.5) ? 'imagem' : 'sem_imagem';
+  }
   async function lerArquivo(file, progresso, alvo) {
     const buf = await file.arrayBuffer();
     const hash = await hashArquivo(buf);
@@ -458,6 +466,7 @@
         if (bl.cab.pesoBruto == null && cIA.pesoBruto) bl.cab.pesoBruto = nb(cIA.pesoBruto);
       }
       const com = C.lerDocumentosComerciais(L.abas.filter(a => a.titulo !== 'bl'));
+      if (com.invoice) com.invoice.cab.assinatura = ehPdf ? assinaturaNoPdf(L) : 'escaneado';
       if (com.invoice || com.packing) return Object.assign(base, { tipo: com.invoice && com.packing ? 'invoice_packing' : com.invoice ? 'invoice' : 'packing', invoice: com.invoice, packing: com.packing, blJunto: bl, abas: com.abas });
       if (bl) return Object.assign(base, { tipo: 'bl', bl });
       return Object.assign(base, { tipo: 'outro', aviso: `${nome}: anexado ao processo, mas não reconheci nele invoice, packing list, BL ou relatório de itens.` });
@@ -481,6 +490,7 @@
     const ehBL = abas.some(a => (a.linhas.slice(0, 4).flat().some(v => /^BILL OF LADING$|^(HOUSE )?B\/L$/.test(U.norm(v)))));
     if (ehBL) return { file, buf, hash, nome, tipo: 'bl', bl: C.lerBL(abas) };
     const com = C.lerDocumentosComerciais(abas);
+    if (com.invoice) com.invoice.cab.assinatura = 'planilha';
     if (com.invoice || com.packing) return { file, buf, hash, nome, tipo: com.invoice && com.packing ? 'invoice_packing' : com.invoice ? 'invoice' : 'packing', invoice: com.invoice, packing: com.packing, abas: com.abas };
     return { file, buf, hash, nome, tipo: 'erro', erro: 'Não reconheci esta planilha como invoice, packing list, BL ou relatório de itens.' };
   }
@@ -491,6 +501,7 @@
       const i = x.invoice, c = i.cab, t = i.totais || {};
       L.push(`<b>Invoice ${esc(c.numero || '(sem número)')}</b> · ${U.fmtData(c.data)} · ${i.itens.length} itens · ${esc(c.incoterm || 'incoterm?')} · ${esc(c.moeda || '')} ${U.fmt(t.total)}`);
       L.push(`Peso líq. ${U.fmt(t.pesoLiq)} kg · bruto ${U.fmt(t.pesoBruto)} kg${x.packing ? ` · <b>packing list na mesma planilha</b> (${x.packing.itens.length} itens${x.packing.cab.volumes ? `, ${x.packing.cab.volumes.qtd} ${esc(x.packing.cab.volumes.especie || '')}` : ''})` : ''}`);
+      if (c.assinatura === 'imagem' || c.assinatura === 'sem_imagem') L.push(`<span class="sm">${c.assinatura === 'imagem' ? 'Assinatura ou carimbo do exportador encontrado no PDF' : 'Não encontrei assinatura ou carimbo do exportador no PDF'}</span>`);
     } else if (slot === 'packing' && x.packing) {
       const p = x.packing;
       L.push(`<b>Packing list ${esc(p.cab.numero || '')}</b> · ${p.itens.length} itens${p.cab.volumes ? ` · ${p.cab.volumes.qtd} ${esc(p.cab.volumes.especie || '')}` : ''}${p.cab.cubagem != null ? ` · ${U.fmt(p.cab.cubagem)} m³` : ''}`);

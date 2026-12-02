@@ -200,6 +200,32 @@
   }
 
   /* ---------------- leitura completa ---------------- */
+  // imagens desenhadas na página (carimbo, assinatura, logo), em fração da página com origem no canto superior esquerdo.
+  // Serve para saber se a invoice em PDF traz assinatura ou carimbo do exportador.
+  async function imagensDaPagina(page, vp, lib) {
+    try {
+      const O = lib.OPS, ol = await page.getOperatorList();
+      const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+      const ID = [1, 0, 0, 1, 0, 0], IMG = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageMaskXObject, O.paintImageXObjectRepeat].filter(v => v != null));
+      let cur = ID;
+      const pilha = [], out = [];
+      for (let i = 0; i < ol.fnArray.length && out.length < 60; i++) {
+        const fn = ol.fnArray[i], args = ol.argsArray[i];
+        if (fn === O.save) pilha.push(cur);
+        else if (fn === O.restore) cur = pilha.pop() || ID;
+        else if (fn === O.transform && args && args.length === 6) cur = mul(cur, args);
+        else if (fn === O.paintFormXObjectBegin) { pilha.push(cur); const m = args && args[0]; if (m && m.length === 6) cur = mul(cur, Array.from(m)); }
+        else if (fn === O.paintFormXObjectEnd) cur = pilha.pop() || ID;
+        else if (IMG.has(fn)) {
+          const pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => vp.convertToViewportPoint(cur[0] * x + cur[2] * y + cur[4], cur[1] * x + cur[3] * y + cur[5]));
+          const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+          const b = { x0: Math.max(0, Math.min(...xs) / vp.width), x1: Math.min(1, Math.max(...xs) / vp.width), y0: Math.max(0, Math.min(...ys) / vp.height), y1: Math.min(1, Math.max(...ys) / vp.height) };
+          if ((b.x1 - b.x0) * (b.y1 - b.y0) > 0.0004) out.push(b);
+        }
+      }
+      return out;
+    } catch (e) { return []; }
+  }
   async function lerPDF(buf, opcoes) {
     const op = Object.assign({ nome: 'PDF', ocr: 'auto', progresso: () => {} }, opcoes || {});
     const t0 = performance.now();
@@ -212,7 +238,7 @@
       if (e && e.name === 'PasswordException') throw new Error('O PDF está protegido por senha. Peça ao cliente uma versão sem senha.');
       throw new Error('Não consegui abrir o PDF (' + ((e && e.message) || e) + ').');
     }
-    const paginas = [], avisos = [];
+    const paginas = [], avisos = [], imagens = [];
     let usouOcr = false, somaConf = 0, nConf = 0, baixas = 0;
     const total = doc.numPages;
     if (total > 40) avisos.push(`PDF com ${total} páginas: li as 40 primeiras.`);
@@ -256,6 +282,7 @@
         const reguas = detectarReguas(cv, 2);
         cv.width = cv.height = 0;
         guardar(n, vp, tokens, reguas, false, 0);
+        imagens.push({ numero: n, caixas: await imagensDaPagina(page, vp, lib) });
       } else if (comIA) {
         // imagem para a IA: ~2.600 px no lado maior
         const cv = await desenhar(page, Math.min(4, 2600 / Math.max(vp.width, vp.height)));
@@ -325,7 +352,7 @@
     return {
       abas: abasIA.concat(r.abas), segmentos: r.segmentos, paginas: paginas.length + paginasIA, ocr: usouOcr, ia: paginasIA ? { paginas: paginasIA, custo, relidos } : null,
       confianca: nConf ? Math.round(somaConf / nConf) : null, palavrasDuvidosas: baixas,
-      tempo: Math.round(performance.now() - t0), avisos, bruto: op.bruto ? paginas : undefined
+      tempo: Math.round(performance.now() - t0), avisos, imagens, bruto: op.bruto ? paginas : undefined
     };
   }
   async function lerImagem(arquivo, opcoes) {

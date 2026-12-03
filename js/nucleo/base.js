@@ -239,11 +239,117 @@
         if (!x.dp.length) r.avisos.push(`Item ${x.codigo}: sem linhas de descrição (DPnn).`);
       });
     });
-    if (r.curtas) r.avisos.push(`${r.curtas} linha(s) com menos de 240 posições: confira se o arquivo veio completo do TOTVS.`);
+    // layout: linha partida por quebra dentro do texto, linha curta, linha longa. Diz qual linha e se o Confere corrige.
+    r.layout = diagnosticoLayoutTotvs(texto);
+    const L = r.layout, avisaveis = L.correcoes.filter(c => c.tipo === 'quebra' || (c.tipo === 'curta' && c.tam < 240));
+    const pend = L.pendencias.filter(c => c.tipo !== 'registro');
+    if (avisaveis.length) r.avisos.push(`${avisaveis.length} problema(s) de layout que o Confere corrige: ${avisaveis.slice(0, 3).map(c => c.texto).join(' ')}${avisaveis.length > 3 ? ` E mais ${avisaveis.length - 3}.` : ''} Use "Corrigir o TXT" no envio do arquivo ou "Baixar TXT corrigido" nesta ocorrência.`);
+    if (pend.length) r.avisos.push(`${pend.length} linha(s) fora do tamanho padrão de ${L.largura} posições que o Confere não corrige: ${pend.slice(0, 3).map(c => c.texto).join(' ')}${pend.length > 3 ? ` E mais ${pend.length - 3}.` : ''} Gere o TXT de novo no TOTVS.`);
+    if (!L.largura && r.curtas) r.avisos.push(`${r.curtas} linha(s) com menos de 240 posições: confira se o arquivo veio completo do TOTVS.`);
     if (r.desconhecidas.length) r.avisos.push(`${r.desconhecidas.length} linha(s) com registro não previsto no layout (ex.: ${r.desconhecidas.slice(0, 3).map(d => d.rec).join(', ')}).`);
     return r;
   }
   C.lerTotvs = lerTotvs;
+
+  /* ---------- layout do TXT: linha partida, linha curta e fim de linha ---------- */
+  // Registros de texto (descrição e informações complementares): completar com espaços não muda nenhum dado.
+  const REC_TEXTO = /^(DP|IC|IP)\d\d$/;
+  const ehRegistro = rec => RECS.has(rec) || REC_TEXTO.test(rec);
+  const milhar = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  // linhas físicas do arquivo com o fim de cada uma ('\r\n', '\n', '\r', ou '' na última sem quebra)
+  function linhasFisicas(texto) {
+    const out = [], re = /\r\n|\n|\r/g;
+    let ini = 0, m;
+    while ((m = re.exec(texto))) { out.push({ txt: texto.slice(ini, m.index), fim: m[0] }); ini = re.lastIndex; }
+    if (ini < texto.length) out.push({ txt: texto.slice(ini), fim: '' });
+    return out;
+  }
+  // Plano de correção: o tamanho padrão é o mais comum entre as linhas de registro. Um registro mais curto seguido de
+  // linha(s) que não começam registro foi partido por uma quebra dentro do texto: as partes são juntadas e a quebra vira
+  // espaço (mesmo número de posições). Registro de texto curto é completado com espaços. Registro de dados curto ou
+  // qualquer linha longa não tem correção segura: fica como pendência (gerar o TXT de novo).
+  function planoLayoutTotvs(L) {
+    L.forEach(l => { l.rec = l.txt.slice(0, 4).toUpperCase(); l.reg = ehRegistro(l.rec); });
+    const freq = new Map();
+    L.forEach(l => { if (l.reg) freq.set(l.txt.length, (freq.get(l.txt.length) || 0) + 1); });
+    const largura = [...freq.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0])[0] || 0;
+    const fins = new Map();
+    L.forEach(l => { if (l.fim) fins.set(l.fim, (fins.get(l.fim) || 0) + 1); });
+    const fimPadrao = [...fins.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0])[0] || '\r\n';
+    const saida = [], correcoes = [], pendencias = [];
+    let item = '', brancas = 0, finsTrocados = 0, i = 0;
+    while (i < L.length) {
+      const l = L[i];
+      if (!l.txt.trim()) { brancas++; i++; continue; }
+      if (l.rec === 'ITEA') item = l.txt.slice(19, 39).trim();
+      const onde = `Linha ${milhar(i + 1)} (${l.reg ? l.rec : 'registro "' + l.rec.trim() + '"'}${item && /^(DP|IC)\d\d$|^ITE[BCD]$/.test(l.rec) ? ` do item ${item}` : ''})`;
+      if (!l.reg) { pendencias.push({ linha: i + 1, tipo: 'registro', texto: `${onde}: registro não previsto no layout.` }); saida.push({ partes: [i], pad: 0 }); i++; continue; }
+      let partes = [i], tam = l.txt.length, k = i + 1;
+      if (largura && tam < largura && l.rec !== 'FTDI') {
+        const ps = [i];
+        let t2 = tam, j = i + 1;
+        while (j < L.length && !L[j].reg && t2 < largura) { t2 += L[j - 1].fim.length + L[j].txt.length; ps.push(j); j++; }
+        if (ps.length > 1 && t2 <= largura) {
+          partes = ps; tam = t2; k = j;
+          correcoes.push({ linha: i + 1, tipo: 'quebra', tam: l.txt.length, texto: `${onde}: registro partido por uma quebra de linha dentro do texto.` });
+        }
+      }
+      let pad = 0;
+      if (largura && l.rec !== 'FTDI') {
+        if (tam < largura) {
+          if (REC_TEXTO.test(l.rec) || partes.length > 1) {
+            pad = largura - tam;
+            if (partes.length === 1) correcoes.push({ linha: i + 1, tipo: 'curta', tam, texto: `${onde}: linha com ${tam} posições, completada com espaços até ${largura}.` });
+          } else pendencias.push({ linha: i + 1, tipo: 'curta', tam, texto: `${onde}: ${tam} posições, faltam dados no fim da linha.` });
+        } else if (tam > largura) pendencias.push({ linha: i + 1, tipo: 'longa', tam, texto: `${onde}: ${tam} posições.` });
+      }
+      const fimOrig = L[k - 1].fim;
+      if (fimOrig && fimOrig !== fimPadrao) finsTrocados++;
+      saida.push({ partes, pad });
+      i = k;
+    }
+    if (brancas) correcoes.push({ tipo: 'branca', texto: `${brancas} linha(s) em branco removida(s).` });
+    if (finsTrocados) correcoes.push({ tipo: 'fim', texto: `${finsTrocados} fim(ns) de linha padronizado(s) como no resto do arquivo.` });
+    return { largura, fimPadrao, saida, correcoes, pendencias };
+  }
+  function diagnosticoLayoutTotvs(texto) {
+    const p = planoLayoutTotvs(linhasFisicas(String(texto || '')));
+    return { largura: p.largura, correcoes: p.correcoes, pendencias: p.pendencias, corrigivel: p.correcoes.some(c => c.tipo === 'quebra' || c.tipo === 'curta') };
+  }
+  // Gera o TXT corrigido mexendo só em quebras de linha e espaços: os demais bytes (acentos inclusive) ficam iguais.
+  function corrigirLayoutTotvs(buf) {
+    const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    let utf8 = true;
+    try { new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { utf8 = false; }
+    const dec = new TextDecoder(utf8 ? 'utf-8' : 'windows-1252');
+    const L = [];
+    let ini = 0;
+    for (let i = 0; i < b.length; i++) {
+      const c = b[i];
+      if (c !== 13 && c !== 10) continue;
+      const fim = c === 13 && b[i + 1] === 10 ? '\r\n' : c === 13 ? '\r' : '\n';
+      L.push({ bytes: b.subarray(ini, i), fim });
+      i += fim.length - 1; ini = i + 1;
+    }
+    if (ini < b.length) L.push({ bytes: b.subarray(ini), fim: '' });
+    L.forEach(l => { l.txt = dec.decode(l.bytes).replace(/^﻿/, ''); });
+    const plano = planoLayoutTotvs(L);
+    const esp = n => new Uint8Array(n).fill(32), asc = t => Uint8Array.from(t, ch => ch.charCodeAt(0));
+    const terminaComQuebra = b.length > 0 && (b[b.length - 1] === 10 || b[b.length - 1] === 13);
+    const blocos = [];
+    plano.saida.forEach((sd, idx) => {
+      sd.partes.forEach((pi, j) => { blocos.push(L[pi].bytes); if (j < sd.partes.length - 1) blocos.push(esp(L[pi].fim.length)); });
+      if (sd.pad) blocos.push(esp(sd.pad));
+      if (idx < plano.saida.length - 1 || terminaComQuebra) blocos.push(asc(plano.fimPadrao));
+    });
+    const out = new Uint8Array(blocos.reduce((n, x) => n + x.length, 0));
+    let pos = 0;
+    blocos.forEach(x => { out.set(x, pos); pos += x.length; });
+    const mudou = out.length !== b.length || out.some((v, i) => v !== b[i]);
+    return { bytes: out, mudou, largura: plano.largura, correcoes: plano.correcoes, pendencias: plano.pendencias, codificacao: utf8 ? 'UTF-8' : 'Windows-1252' };
+  }
+  const nomeTxtCorrigido = nome => String(nome || 'arquivo.txt').replace(/(_corrigido)?\.txt$/i, '') + '_corrigido.txt';
+  C.layoutTotvs = { diagnostico: diagnosticoLayoutTotvs, corrigir: corrigirLayoutTotvs, nomeCorrigido: nomeTxtCorrigido };
   C.POS_TOTVS = POS;
 
   /* ============================== planilhas ============================== */

@@ -513,6 +513,8 @@
       const t = x.txt, p = t.processos[0];
       L.push(`<b>TXT de ${U.fmtData(t.itdi && t.itdi.data)}</b>${t.itdi && t.itdi.usuario ? ` (${esc(t.itdi.usuario)})` : ''} · ref. ${esc(p && p.capi ? p.capi.refCliente : '?')}`);
       if (p) L.push(`${p.itens.length} linhas de item (${new Set(p.itens.map(i => U.normCod(i.codigo))).size} códigos) · frete ${esc(U.moedaISO(p.cap2 && p.cap2.moedaFrete) || '')} ${U.fmt(p.cap2 ? (p.cap2.fretePrepaid || 0) + (p.cap2.freteCollect || 0) : null)}`);
+      if (x.corrigidoDe) L.push(`<span class="sm" style="color:var(--ok)">TXT corrigido pelo Confere a partir de ${esc(x.corrigidoDe)}: ${x.correcoesLayout.length} correção(ões) de layout. Uma cópia foi baixada para o seu computador.</span>`);
+      else if (t.layout && t.layout.corrigivel) L.push(`<button class="bt2" data-corrtxt="txt" style="margin-top:4px">Corrigir o TXT</button> <span class="sm">o Confere corrige o layout deste arquivo (detalhe abaixo)</span>`);
     } else if (slot === 'diferimento' && x.diferimento) {
       L.push(`<b>Planilha de diferimento</b> · ${x.diferimento.itens.length} códigos (aba ${esc(x.diferimento.aba)})`);
     } else if (slot === 'relatorio' && x.relatorio) {
@@ -720,6 +722,21 @@
       }
       desenharSlots();
     };
+    // corrige o layout do TXT enviado (linha partida, linha curta) e passa a usar o corrigido nesta análise
+    const corrigirTxtDoEnvio = async () => {
+      const x = S.slots.txt;
+      if (!x || !x.buf) return;
+      const k = C.layoutTotvs.corrigir(new Uint8Array(x.buf));
+      if (!k.mudou) return toast('O Confere não encontrou neste TXT problema de layout que consiga corrigir.', true);
+      const nome = C.layoutTotvs.nomeCorrigido(x.nome);
+      const file = new File([k.bytes], nome, { type: 'text/plain' });
+      const novo = await lerArquivo(file);
+      novo.corrigidoDe = x.nome; novo.correcoesLayout = k.correcoes;
+      S.slots.txt = novo;
+      baixar(new Blob([k.bytes], { type: 'text/plain' }), nome);
+      desenharSlots();
+      modal({ titulo: 'TXT corrigido', largo: true, corpo: `<p><b>${esc(nome)}</b> vai ser usado nesta análise e uma cópia foi baixada para o seu computador. Só as quebras de linha e os espaços do layout mudaram; o conteúdo dos campos ficou igual.</p><ul class="sm">${k.correcoes.map(c => `<li>${esc(c.texto)}</li>`).join('')}</ul>${k.pendencias.length ? `<p class="sm" style="color:var(--err)"><b>Continua pendente (o Confere não corrige):</b></p><ul class="sm">${k.pendencias.slice(0, 10).map(c => `<li>${esc(c.texto)}</li>`).join('')}</ul>` : ''}`, botoes: [{ txt: 'Ok', cls: 'bt' }] });
+    };
     const marcarFase = () => { $$('input[name=fase]').forEach(i => { i.checked = i.value === S.fase; i.closest('label').classList.toggle('on', i.checked); }); desenharSlots(); };
     const carregarAnteriores = async () => {
       S.anteriores = {};
@@ -747,7 +764,7 @@
     drops.addEventListener('drop', e => { e.preventDefault(); $$('.drop').forEach(x => x.classList.remove('on')); const alvo = e.target.closest('.drop'); atribuir([...e.dataTransfer.files], alvo && alvo.dataset.slot); });
     drops.addEventListener('change', e => { const i = e.target.closest('input[data-in]'); if (i && i.files.length) { atribuir([...i.files], i.dataset.in); i.value = ''; } const a = e.target.closest('input[data-ant]'); if (a) S.anteriores[a.dataset.ant].usar = a.checked; });
     drops.addEventListener('redesenhar', () => desenharSlots());
-    drops.addEventListener('click', e => { const l = e.target.closest('[data-limpa]'); if (l) { delete S.slots[l.dataset.limpa]; desenharSlots(); } const r = e.target.closest('[data-rev]'); if (r) { const x = S.slots[r.dataset.rev]; if (x) telaConferencia(r.dataset.rev, x, desenharSlots); } });
+    drops.addEventListener('click', e => { const ct = e.target.closest('[data-corrtxt]'); if (ct) return corrigirTxtDoEnvio(); const l = e.target.closest('[data-limpa]'); if (l) { delete S.slots[l.dataset.limpa]; desenharSlots(); } const r = e.target.closest('[data-rev]'); if (r) { const x = S.slots[r.dataset.rev]; if (x) telaConferencia(r.dataset.rev, x, desenharSlots); } });
     $('#bRodar').onclick = () => rodar(S, procs);
     if (procId) { S.proc = procId; if (['pre_alerta', 'pre_registro', 'invoice_catalogo', 'flexus'].includes(faseQ)) S.fase = faseQ; else { const an = await dados(sb.from('confere_analises').select('fase').eq('processo_id', procId).order('criado_em', { ascending: false }).limit(1)); if (an[0] && an[0].fase === 'pre_alerta') S.fase = 'pre_registro'; } marcarFase(); }
     await carregarAnteriores();
@@ -1413,6 +1430,7 @@
     const filtros = { sev: '', so: false, aceitas: false };
     // contexto dos tópicos: itens da análise (comparativo de NCM) e observações do cliente importadas da planilha
     const ctxOc = { itens: r.itens || [], obs: new Map() };
+    const docTxtAn = a.fase === 'pre_registro' ? (a.documentos || []).find(d => d.tipo === 'txt') : null;
     try { (await dados(sb.from('confere_analise_itens').select('codigo_interno,obs_cliente').eq('analise_id', a.id))).forEach(x => { if (x.obs_cliente) ctxOc.obs.set(U.normCod(x.codigo_interno), x.obs_cliente); }); } catch (e) { /* sem observações */ }
     const desenharOc = () => {
       // aceitas com "Seguir" saem da lista; ficam acessíveis pela caixa "mostrar as aceitas"
@@ -1421,12 +1439,28 @@
       const l = ocs.filter(o => (!filtros.sev || o.severidade === filtros.sev) && (!filtros.so || !o.decisao) && (filtros.aceitas || o.decisao !== 'seguir'));
       const grupos = R.SECOES.map(([k, t]) => [k, t, l.filter(o => o.documento === k)]).filter(g => g[2].length);
       $('#tOc').innerHTML = `<div class="acts" style="margin-bottom:6px"><select class="in" id="fSev" style="max-width:190px"><option value="">Todas as severidades</option><option value="bloqueante">Bloqueantes</option><option value="alerta">Alertas</option><option value="info">Informativos</option></select><label class="sm"><input type="checkbox" id="fSo" ${filtros.so ? 'checked' : ''}> só sem decisão</label>${nAc ? `<label class="sm"><input type="checkbox" id="fAc" ${filtros.aceitas ? 'checked' : ''}> mostrar as aceitas com Seguir (${nAc})</label>` : ''}</div>` +
-        (grupos.length ? grupos.map(([k, t, g]) => `<div class="grp-doc">${esc(t)}</div>` + g.map(o => cartaoOcorrencia(o, o.status === 'substituida' ? '<span class="badge" style="background:#eee;color:#777">substituída por análise mais nova</span>' : '', a.fase, ctxOc)).join('')).join('') : '<div class="empty">Nenhuma ocorrência com estes filtros.</div>') + quadroTotais(r.totais);
+        (grupos.length ? grupos.map(([k, t, g]) => `<div class="grp-doc">${esc(t)}</div>` + g.map(o => cartaoOcorrencia(o, (o.status === 'substituida' ? '<span class="badge" style="background:#eee;color:#777">substituída por análise mais nova</span>' : '') + (o.regra === 'TXT-01' && docTxtAn ? '<button class="bt3" data-txtcorr="1" style="margin-left:8px">Baixar TXT corrigido</button>' : ''), a.fase, ctxOc)).join('')).join('') : '<div class="empty">Nenhuma ocorrência com estes filtros.</div>') + quadroTotais(r.totais);
       $('#fSev').value = filtros.sev;
       $('#fSev').onchange = () => { filtros.sev = $('#fSev').value; desenharOc(); };
       $('#fSo').onchange = () => { filtros.so = $('#fSo').checked; desenharOc(); };
       if ($('#fAc')) $('#fAc').onchange = () => { filtros.aceitas = $('#fAc').checked; desenharOc(); };
     };
+    // TXT-01: gera o TXT com o layout corrigido a partir do arquivo guardado no processo (só baixa; não muda a análise)
+    $('#tOc').addEventListener('click', async e => {
+      if (!e.target.closest('[data-txtcorr]')) return;
+      const m = modal({ titulo: 'Corrigindo o TXT', corpo: '<p class="sm">Baixando o TXT guardado no processo…</p>', botoes: [] });
+      try {
+        const [d] = await dados(sb.from('confere_documentos').select('storage_path,arquivo_nome').eq('id', docTxtAn.id));
+        const { data, error } = await sb.storage.from('confere').download(d.storage_path);
+        if (error) throw error;
+        const k = C.layoutTotvs.corrigir(new Uint8Array(await data.arrayBuffer()));
+        m.fechar();
+        if (!k.mudou) return modal({ titulo: 'Nada a corrigir', corpo: `<p>O Confere não encontrou neste TXT problema de layout que consiga corrigir.</p>${k.pendencias.length ? `<ul class="sm">${k.pendencias.slice(0, 10).map(c => `<li>${esc(c.texto)}</li>`).join('')}</ul><p class="sm">Gere o TXT de novo no TOTVS.</p>` : ''}`, botoes: [{ txt: 'Ok', cls: 'bt' }] });
+        const nome = C.layoutTotvs.nomeCorrigido(d.arquivo_nome);
+        baixar(new Blob([k.bytes], { type: 'text/plain' }), nome);
+        modal({ titulo: 'TXT corrigido baixado', largo: true, corpo: `<p><b>${esc(nome)}</b> foi baixado. Só as quebras de linha e os espaços do layout mudaram; o conteúdo dos campos ficou igual.</p><ul class="sm">${k.correcoes.map(c => `<li>${esc(c.texto)}</li>`).join('')}</ul>${k.pendencias.length ? `<p class="sm" style="color:var(--err)"><b>Continua pendente (o Confere não corrige):</b></p><ul class="sm">${k.pendencias.slice(0, 10).map(c => `<li>${esc(c.texto)}</li>`).join('')}</ul>` : ''}<p class="sm">Para conferir o arquivo corrigido, rode uma nova análise da Fase 2 com ele.</p>`, botoes: [{ txt: 'Ok', cls: 'bt' }] });
+      } catch (err) { m.fechar(); toast('Não foi possível corrigir o TXT: ' + erroMsg(err), true); }
+    });
     // clique num item da lista de um tópico: abre o detalhe do item (descrições lado a lado)
     $('#tOc').addEventListener('click', e => {
       const tr = e.target.closest('tr[data-item]'); if (!tr || a.fase === 'flexus') return;

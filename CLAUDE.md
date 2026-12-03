@@ -104,6 +104,7 @@ A ordem das abas e os nomes estão em `FASES`, `FASE_NUM` e `ORDEM` em `app.js`.
 
 - **Insert em lote no Supabase:** todas as linhas precisam ter exatamente as mesmas chaves. O PostgREST preenche com null as colunas que faltam em algumas linhas, e isso já derrubou a gravação por violar `status NOT NULL`.
 - **TXT do TOTVS com acentos corrompidos:** o motor marca esses trechos (TXT-14) e trata como curinga na comparação.
+- **Layout do TXT da DUIMP (TXT-01):** `C.layoutTotvs` em `base.js` acha a linha e o item do problema. Registro partido por quebra de linha dentro do texto e linha de texto (DP, IC, IP) curta são corrigidos: a quebra vira espaço e a linha é completada com espaços, mexendo só nesses bytes (acentos e codificação ficam iguais). Registro de dados curto ou linha longa não têm correção segura: gerar o TXT de novo. O analista corrige no envio ("Corrigir o TXT") ou baixa o corrigido pela ocorrência TXT-01.
 - **Layout do TXT da NF (variante aceita pela Eletra):**
   - capa com 399 posições e item com 697;
   - quantidade com 12 posições e 4 casas;

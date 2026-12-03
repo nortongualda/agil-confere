@@ -254,8 +254,10 @@
   C.lerPastaTrabalho = lerPastaTrabalho;
 
   // rótulos "RÓTULO:" com valor à direita (ou "RÓTULO: valor" na mesma célula)
+  // valor que termina incompleto (vírgula, barra, "PO" sem número...): a continuação está em outra linha do PDF
+  const FIM_INCOMPLETO = /([,;\/&'\-–]|\b(PO|P\.O\.?|NO\.?|NR\.?))\s*$/i;
   function pares(linhas, ate) {
-    const out = [];
+    const out = [], usadas = new Set();
     const lim = Math.min(linhas.length, ate == null ? linhas.length : ate);
     for (let r = 0; r < lim; r++) {
       const row = linhas[r] || [];
@@ -266,9 +268,24 @@
         for (let k = c + 1; k < row.length; k++) if (!vazio(row[k])) { dir.push(row[k]); dirIdx.push(k); }
         if (/[:：]$/.test(t)) {
           let vals = dir, abaixo = false;
+          // valor que começou na linha de cima: no PDF o rótulo fica no meio de um valor de 2 ou 3 linhas
+          // (ex.: "PO028855,PO 025597,PO" acima e "026223,PO025583,PO 027019,PO029720," na linha do rótulo)
+          if (dir.length && typeof dir[0] === 'string') {
+            let v = dir[0].trim();
+            for (let k = r - 1; k >= Math.max(0, r - 2); k--) {
+              if (usadas.has(k)) break;
+              const lin = linhas[k] || [];
+              const cheias = lin.map((x, i) => vazio(x) ? -1 : i).filter(i => i >= 0 && i >= c);
+              if (cheias.length !== 1 || cheias[0] !== dirIdx[0]) break;
+              const b = cel(lin[cheias[0]]).trim();
+              if (!b || /[:：]$/.test(b) || b.length > 60 || !FIM_INCOMPLETO.test(b)) break;
+              v = b + ' ' + v; usadas.add(k);
+            }
+            if (v !== dir[0].trim()) { vals = [v].concat(dir.slice(1)); dir[0] = v; }
+          }
           // valor que quebrou de linha no PDF (ex.: "PO 030888,'PO 030203,'PO" + "030321" na linha de baixo):
           // junta a linha seguinte quando o valor termina incompleto e a linha de baixo só tem texto na mesma coluna
-          if (dir.length && typeof dir[0] === 'string' && /([,;\/&'\-–]|\b(PO|P\.O\.?|NO\.?|NR\.?))\s*$/i.test(dir[0].trim())) {
+          if (dir.length && typeof dir[0] === 'string' && FIM_INCOMPLETO.test(dir[0].trim())) {
             let v = dir[0].trim();
             for (let k = r + 1; k < Math.min(lim, r + 3); k++) {
               const lin = linhas[k] || [];
@@ -276,8 +293,8 @@
               if (cheias.length !== 1 || cheias[0] !== dirIdx[0]) break;
               const b = cel(lin[cheias[0]]).trim();
               if (!b || /[:：]$/.test(b) || b.length > 60) break;
-              v = v + ' ' + b;
-              if (!/([,;\/&'\-–]|\b(PO|P\.O\.?|NO\.?|NR\.?))\s*$/i.test(b)) break;
+              v = v + ' ' + b; usadas.add(k);
+              if (!FIM_INCOMPLETO.test(b)) break;
             }
             if (v !== dir[0].trim()) vals = [v].concat(dir.slice(1));
           }

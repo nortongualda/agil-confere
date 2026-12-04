@@ -12,7 +12,9 @@
     confere_documentos: () => ({ id: uuid(), enviado_por: EU(), enviado_em: agora() }),
     confere_analises: r => ({ id: uuid(), numero: DB.confere_analises.filter(a => a.processo_id === r.processo_id).length + 1, analista_email: EU(), analista_nome: (DB.confere_acesso.find(a => a.email === EU()) || {}).nome || EU(), criado_em: agora(), decisao: null }),
     confere_ocorrencias: () => ({ id: uuid(), status: 'aberta', criado_em: agora() }),
-    confere_alertas: () => ({ id: uuid(), status: 'aberto', criado_em: agora() })
+    confere_alertas: () => ({ id: uuid(), status: 'aberto', criado_em: agora() }),
+    confere_cadastro_itens: () => ({ id: uuid(), situacao: 'pendente', origem: {}, criado_por: EU(), criado_em: agora(), atualizado_em: agora() }),
+    confere_operadores_sigra: () => ({ id: uuid(), chaves: [], criado_por: EU(), criado_em: agora(), atualizado_em: agora() })
   };
   class Q {
     constructor(t) { this.t = t; this.f = []; this.ord = []; this.lim = null; this.rg = null; this.op = 'select'; this.headCount = false; this.count = false; }

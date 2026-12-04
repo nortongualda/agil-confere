@@ -119,5 +119,22 @@
     return { meta, abas };
   }
 
-  window.ConferePlanilha = { gerar, ler, VERSAO };
+  // planilha de cadastro de itens no modelo do Sigra: abas Itens e Operadores, cabeçalho na linha 1, Calibri 11 sem formatação
+  // d = { abas: [{ nome, colunas: [títulos], larguras: [], linhas: [[valores]] }] }
+  async function gerarCadastro(d) {
+    const ExcelJS = await carregarExcelJS();
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Ágil Confere'; wb.created = new Date();
+    d.abas.forEach(a => {
+      const ws = wb.addWorksheet(a.nome);
+      ws.columns = a.colunas.map((c, i) => ({ width: (a.larguras || [])[i] || 12 }));
+      ws.addRow(a.colunas);
+      a.linhas.forEach(l => ws.addRow(l.map(v => v == null ? '' : v)));
+      ws.eachRow(r => r.eachCell({ includeEmpty: true }, c => { c.font = { name: 'Calibri', size: 11 }; }));
+    });
+    const buf = await wb.xlsx.writeBuffer();
+    return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+
+  window.ConferePlanilha = { gerar, ler, gerarCadastro, VERSAO };
 })();

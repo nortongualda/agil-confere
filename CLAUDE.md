@@ -24,9 +24,10 @@ Site: https://nortongualda.github.io/agil-confere/
   - `js/nucleo/base.js`: leitura dos arquivos (TXT do TOTVS, planilhas, BL, relatório Sigraweb, planilha de diferimento, catálogo, fabricantes, CSV do Flexus) e comparação de descrições.
   - `js/nucleo/regras.js`: tabela de regras e motor de conferência. Roda também no Node.
   - `js/nucleo/txtnf.js`: validador e corretor do TXT da NF de entrada (layout TOTVS).
+  - `js/nucleo/cadastro.js`: itens não publicados no catálogo e linhas da planilha de cadastro do Sigra. Roda também no Node.
   - `js/leitorpdf.js` e `js/leitoria.js`: leitura de PDF; página escaneada vai para a IA pela função `confere-leitura`.
   - `js/pdf.js`: PDF para o cliente (jsPDF).
-  - `js/planilha.js`: planilha Excel para o cliente (ExcelJS, carregado sob demanda) e leitura da planilha devolvida (SheetJS).
+  - `js/planilha.js`: planilha Excel para o cliente (ExcelJS, carregado sob demanda), leitura da planilha devolvida (SheetJS) e planilha de cadastro no modelo do Sigra (`gerarCadastro`).
   - `js/vendor/`: bibliotecas copiadas (não editar).
 - **Atualização no navegador:** a cada mudança de JS ou CSS, troque o `?v=AAAAMMDDx` de **todas** as ocorrências em `index.html` (ex.: `20261127e` para `20261128a`). Sem isso o navegador usa a versão antiga. Depois de publicar, os usuários precisam de Ctrl+F5, e o GitHub Pages pode levar até 10 minutos para entregar o arquivo novo.
 
@@ -50,7 +51,9 @@ Site: https://nortongualda.github.io/agil-confere/
   - `confere_fabricantes`;
   - `confere_alertas`;
   - `confere_regras`;
-  - `confere_acesso`.
+  - `confere_acesso`;
+  - `confere_cadastro_itens` (itens não publicados de cada processo: valores revisados e situação);
+  - `confere_operadores_sigra` (operadores como estão no Sigra, com o ID do Sigra e as chaves de busca: nome da invoice e código de fabricante do TOTVS).
 - **Migrações:** em `supabase/migrations/AAAAMMDD[x]_confere_*.sql`, sempre aditivas. Aplique e mantenha o arquivo no repositório.
 - **Funções:**
   - `confere-leitura` faz a leitura por IA; a chave da Anthropic fica só no segredo `ANTHROPIC_API_KEY`;
@@ -69,7 +72,7 @@ As chaves internas ficam no banco e não mudam; só os nomes mostrados mudam.
 | `nf_entrada` | Fase 4 · NF de entrada | Validador próprio (`txtnf.js`), com TXT corrigido. Interna |
 | `invoice_catalogo` | Fase Extra · Descrições | Só a invoice (em português): NCM, descrição e fabricante contra o catálogo |
 
-A ordem das abas e os nomes estão em `FASES`, `FASE_NUM` e `ORDEM` em `app.js`.
+A ordem das abas e os nomes estão em `FASES`, `FASE_NUM` e `ORDEM` em `app.js`. Depois das fases vem a aba **Itens não publicados** (chave de tela `cadastro`, não é fase nem análise).
 
 ## Regras de negócio que não podem se perder
 
@@ -89,6 +92,14 @@ A ordem das abas e os nomes estão em `FASES`, `FASE_NUM` e `ORDEM` em `app.js`.
 - **Decisões:** Seguir ou Não seguir em cada ocorrência; a aceita (Seguir) sai da lista.
   - Na reanálise, decisão, observação do cliente e resposta do cliente são herdadas pela "assinatura" da divergência (`assinaturas()` em `app.js`).
   - Num tópico, a decisão só é herdada se todos os itens já tinham a mesma decisão.
+- **Itens não publicados** (aba do processo, `painelCadastro` em `app.js` e `cadastro.js`):
+  - são os códigos internos da última análise da Fase 2, da Fase Extra e da Fase 1 que não existem no catálogo vigente. Código com produto só desativado não entra: o caminho é reativar no Portal Único;
+  - a descrição sugerida é a do TXT (o catálogo precisa ficar igual ao TXT da DUIMP). Se a invoice, a planilha de diferimento ou a invoice da Fase Extra dizem o mesmo com acentos, fica essa. Texto com letras trocadas pela exportação ("medicAo") não serve de modelo;
+  - o padrão do catálogo da Eletra é "código - texto" na descrição e na denominação; a denominação é o começo da descrição, até 120 caracteres;
+  - NCM: a do TXT; diferença entre documentos vira aviso (a decisão é do cliente);
+  - Cód. Registro fica em branco (quem atribui é o Portal Único) e Modalidade é IMPORTACAO;
+  - o ID do operador é gerado pelo Sigra; o analista informa uma vez (ou carrega a aba Operadores de uma planilha do Sigra) e o Confere sugere pelo nome do fabricante na invoice ou pelo código do fabricante no TOTVS;
+  - só itens validados vão para a planilha; alterar um item validado faz ele voltar para pendente; quando o código aparece no catálogo, o item passa a "No catálogo".
 - **Tratamento dentro do processo:** ocorrências e alertas de catálogo são tratados dentro da página do processo. As telas Ocorrências e Alertas saíram do menu a pedido do Norton.
 - **O que vai para o cliente:** regras internas (`INTERNAS` em `regras.js`) nunca vão para o PDF nem para a planilha. O que vai é escolhido pelo analista (`incluir_pdf`). No PDF, cada documento sai num quadro próprio (barra com o nome e o resumo de AJUSTAR/VALIDAR); quadro que passa de página reabre com "(continuação)".
 

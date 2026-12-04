@@ -103,6 +103,33 @@ A ordem das abas e os nomes estão em `FASES`, `FASE_NUM` e `ORDEM` em `app.js`.
 - **Tratamento dentro do processo:** ocorrências e alertas de catálogo são tratados dentro da página do processo. As telas Ocorrências e Alertas saíram do menu a pedido do Norton.
 - **O que vai para o cliente:** regras internas (`INTERNAS` em `regras.js`) nunca vão para o PDF nem para a planilha. O que vai é escolhido pelo analista (`incluir_pdf`). No PDF, cada documento sai num quadro próprio (barra com o nome e o resumo de AJUSTAR/VALIDAR); quadro que passa de página reabre com "(continuação)".
 
+## Em definição: Resolução de matéria-prima (não implementado)
+
+Combinado com o Norton em 04/12/2026. Não começar a implementar sem ele fechar as perguntas em aberto.
+
+- **Para que serve:** os itens que a planilha de validação de ICMS (planilha de diferimento) classifica como insumo (matéria-prima) precisam constar na resolução de matéria-prima que a Eletra envia. A Ágil anexa essa resolução na homologação da NF na SEFAZ.
+- **Exigências da SEFAZ:** todo item de insumo precisa estar na resolução, com o número do item da DUIMP. A ordem das linhas não importa; o número sim.
+- **Fluxo:** a Ágil registra a DUIMP e manda ao cliente o relatório de itens. A Eletra monta a resolução a partir dele (copia item, NCM e descrição na ordem do relatório) e devolve.
+- **Anexos:** relatório de itens do Sigraweb, extrato da DUIMP e resolução da Eletra, anexados pela equipe. A planilha de ICMS vem da Fase 2.
+- **Verificações pedidas pelo Norton:**
+  1. todo item com finalidade de insumo na planilha de ICMS consta na resolução. A finalidade pode vir com variação ("Estoque Insumos (Componente)", "Estoque Insumos"); o que conta é ser insumo;
+  2. nenhum item da resolução deixa de ser insumo (consumo, revenda, ativo fixo);
+  3. cada item da resolução tem o número do item da DUIMP.
+- **Draft da resolução:** o Confere gera um Excel para a Eletra preencher. Colunas: Item, NCM e Descrição preenchidos; Justificativa da Utilização, Produto Final e NCM Produto Final em branco. O título leva o número da DUIMP tirado do extrato.
+- **O que o exemplo real mostrou:**
+  - a resolução é PDF com texto, então dá para ler sem IA;
+  - parte das descrições da resolução não traz o código do item, então a ligação é pelo número do item, conferindo a NCM e a descrição;
+  - o mesmo código pode aparecer em mais de um item da DUIMP;
+  - a coluna FINALIDADE do relatório traz a aplicação da DUIMP ("Industrialização"), não insumo ou consumo;
+  - o cabeçalho da resolução traz a referência do processo e o número da DUIMP.
+- **Em aberto com o Norton:**
+  - se a fonte de "insumo" é só a planilha de ICMS, com a aplicação da DUIMP só como conferência cruzada;
+  - a ordem das linhas no draft;
+  - se o draft já vem com o texto padrão da Eletra nas três últimas colunas;
+  - o nome e o lugar da fase;
+  - se o resultado vai para a Eletra ou fica interno;
+  - a gravidade de cada verificação.
+
 ## Como mexer nas regras
 
 1. Adicione a regra na tabela `REGRAS` de `regras.js`: código, título, documento, severidade, base legal e fases (use as chaves internas).

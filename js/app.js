@@ -426,9 +426,10 @@
     return S;
   }
   const sitCad = l => l.noCatalogo ? 'cadastrado' : (l.row && l.row.situacao !== 'cadastrado' ? l.row.situacao : 'pendente');
+  const validadoCad = l => sitCad(l) !== 'pendente' && !!(l.row && l.row.validado_em);
   const contagemCadastro = S => {
     const at = S.linhas.filter(l => sitCad(l) !== 'cadastrado');
-    return { ativos: at.length, validados: at.filter(l => sitCad(l) !== 'pendente').length, semCatalogo: S.semCatalogo };
+    return { ativos: at.length, validados: at.filter(validadoCad).length, semCatalogo: S.semCatalogo };
   };
   function sugeridoCad(S, l, campo) {
     if (!l.info) return '';
@@ -440,7 +441,7 @@
     if (r && r[campo] != null && !(campo === 'operadores' && !String(r[campo]).trim())) return r[campo];
     return sugeridoCad(S, l, campo);
   }
-  const valoresCad = (S, l) => ({ codigo: l.codigo, denominacao: valorCad(S, l, 'denominacao'), descricao: valorCad(S, l, 'descricao'), ncm: valorCad(S, l, 'ncm'), operadores: valorCad(S, l, 'operadores') });
+  const valoresCad = (S, l) => ({ codigo: l.codigo, denominacao: valorCad(S, l, 'denominacao'), descricao: valorCad(S, l, 'descricao'), ncm: valorCad(S, l, 'ncm'), operadores: valorCad(S, l, 'operadores'), fabricante: (l.info && l.info.fabricante.nome) || (l.row && l.row.fabricante) || '', fabricantePais: (l.info && l.info.fabricante.pais) || (l.row && l.row.fabricante_pais) || '' });
   // linha nova para o banco: todas com as mesmas chaves (insert em lote)
   function linhaCadNova(S, l, extra) {
     const f = (l.info && l.info.fabricante) || {}, agora = new Date().toISOString();
@@ -478,14 +479,14 @@
   }
   function htmlStatusCad(S, l) {
     const s = sitCad(l), [nome, cls] = SIT_CAD[s];
-    const v = valoresCad(S, l), pend = s === 'pendente' ? C.cadastro.pendencias(v) : [];
-    const quando = s === 'validado' && l.row ? ` <span class="sm mut">${esc(nomeUsuario(l.row.validado_por))} · ${dataCurta(l.row.validado_em)}</span>` : s === 'na_planilha' && l.row ? ` <span class="sm mut">${dataCurta(l.row.planilha_em)}</span>` : '';
+    const v = valoresCad(S, l), pend = s === 'pendente' || s === 'na_planilha' ? C.cadastro.pendencias(v) : [];
+    const quando = s === 'validado' && l.row ? ` <span class="sm mut">${esc(nomeUsuario(l.row.validado_por))} · ${dataCurta(l.row.validado_em)}</span>` : s === 'na_planilha' && l.row ? ` <span class="sm mut">${dataCurta(l.row.planilha_em)}${l.row.validado_em ? ' · validado' : ''}</span>` : '';
     // aviso sobre o texto sugerido some quando o analista já reescreveu a descrição
     const reescrita = l.info && String(v.descricao || '') !== String(l.info.sugestao.descricao || '');
     const av = l.info ? l.info.avisos.filter(a => !(a.bloqueia && pend.length) && !(reescrita && (a.tipo === 'idioma' || a.tipo === 'descricao'))) : [];
     const mudou = l.info && l.row && ['denominacao', 'descricao', 'ncm'].some(c => l.row[c] != null && String(l.row[c]) !== String(l.info.sugestao[c] || ''));
     return `<span class="badge ${cls}">${nome}</span>${quando}
-      ${pend.length ? `<div class="sm" style="color:var(--err);margin-top:4px">Falta: ${esc(pend.join('; '))}.</div>` : ''}
+      ${pend.length ? `<div class="sm" style="color:var(--err);margin-top:4px">${s === 'na_planilha' ? 'Pendência na planilha' : 'Pendência'}: ${esc(pend.join('; '))}.</div>` : ''}
       ${av.map(a => `<div class="sm" style="color:#b8620e;margin-top:4px">${esc(a.texto)}</div>`).join('')}
       ${!l.info ? '<div class="sm mut" style="margin-top:4px">Não aparece mais na última análise das fases.</div>' : ''}
       ${l.info ? `<div class="sm mut" style="margin-top:4px">Descrição: ${esc(l.info.fontes.descricao || '—')} · NCM: ${esc(l.info.fontes.ncm || '—')}</div>` : ''}
@@ -499,7 +500,7 @@
     const f = (l.info && l.info.fabricante) || { nome: l.row && l.row.fabricante };
     const den = String(v.denominacao || '');
     return `<tr data-cad="${esc(l.chave)}">
-      <td style="text-align:center"><input type="checkbox" data-cad-val ${s === 'validado' || s === 'na_planilha' ? 'checked' : ''} ${trava ? 'disabled' : ''} title="Validar o item"></td>
+      <td style="text-align:center"><input type="checkbox" data-cad-val ${validadoCad(l) ? 'checked' : ''} ${trava ? 'disabled' : ''} title="Validar o item"></td>
       <td><b class="mono">${esc(l.codigo)}</b>${f.nome ? `<div class="sm mut">${esc(f.nome)}</div>` : ''}</td>
       <td><textarea class="in" data-campo="denominacao" ${trava ? 'disabled' : ''} style="min-height:${altura(den, 18, 170)}px">${esc(den)}</textarea><div class="sm ${den.length > C.cadastro.MAX_DENOMINACAO ? '' : 'mut'}" data-cnt style="${den.length > C.cadastro.MAX_DENOMINACAO ? 'color:var(--err)' : ''}">${den.length}/${C.cadastro.MAX_DENOMINACAO}</div></td>
       <td><textarea class="in" data-campo="descricao" ${trava ? 'disabled' : ''} style="min-height:${altura(v.descricao, 27, 320)}px">${esc(v.descricao)}</textarea></td>
@@ -512,15 +513,16 @@
     const temItens = S.analises.some(a => (a.itens || []).length);
     const ativos = S.linhas.filter(l => sitCad(l) !== 'cadastrado'), feitos = S.linhas.filter(l => sitCad(l) === 'cadastrado');
     const n = s => ativos.filter(l => sitCad(l) === s).length;
-    const prontos = ativos.filter(l => sitCad(l) === 'validado' || sitCad(l) === 'na_planilha').length;
-    const semPend = ativos.filter(l => sitCad(l) === 'pendente' && !C.cadastro.pendencias(valoresCad(S, l)).length).length;
+    const prontos = ativos.filter(validadoCad).length;
+    const semPend = ativos.filter(l => !validadoCad(l) && !C.cadastro.pendencias(valoresCad(S, l)).length).length;
+    const faltando = ativos.filter(l => C.cadastro.pendencias(valoresCad(S, l)).length).length;
     const grupos = fabricantesCad(S);
     const cab = `<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start"><div><h2 style="margin:0 0 4px">Itens não publicados no Catálogo de Produtos</h2>
-      <p class="cs" style="margin:0">Itens deste processo cujo código interno não existe no catálogo vigente${CAT && CAT.meta.geradoEm ? ' (gerado em ' + dataCurta(CAT.meta.geradoEm) + ')' : ''}. O Confere preenche a planilha de cadastro do Sigra com o que já leu nos documentos. Revise cada item, valide e baixe a planilha para subir no Sigra.</p></div>
+      <p class="cs" style="margin:0">Itens deste processo cujo código interno não existe no catálogo vigente${CAT && CAT.meta.geradoEm ? ' (gerado em ' + dataCurta(CAT.meta.geradoEm) + ')' : ''}. O Confere preenche a planilha de cadastro do Sigra com o que já leu nos documentos. Revise os itens e extraia a planilha para subir no Sigra. Validar item por item é opcional e marca o que já foi revisado.</p></div>
       <div class="acts"><button class="bt2" id="cadAtualizar" title="Lê de novo as análises e o catálogo">Atualizar</button></div></div>
       ${ativos.length ? `<div class="chips" style="margin:12px 0 4px"><span class="badge sev-alerta">${n('pendente')} pendente(s)</span><span class="badge sev-ok">${n('validado')} validado(s)</span>${n('na_planilha') ? `<span class="badge sev-info">${n('na_planilha')} na planilha</span>` : ''}${feitos.length ? `<span class="badge sev-ok">${feitos.length} já no catálogo</span>` : ''}</div>
-      <div class="acts" style="margin-top:12px"><button class="bt" id="cadBaixar" ${prontos ? '' : 'disabled'}>Baixar planilha de cadastro (${prontos} ${prontos === 1 ? 'item' : 'itens'})</button>${semPend ? `<button class="bt2" id="cadValTodos">${semPend === 1 ? 'Validar 1 item sem pendência' : `Validar os ${semPend} itens sem pendência`}</button>` : ''}</div>
-      <p class="sm mut" style="margin-top:8px">A planilha sai no modelo do Sigra (abas Itens e Operadores), só com os itens validados. Cód. Registro fica em branco: quem atribui é o Portal Único depois do registro.</p>` : ''}</div>`;
+      <div class="acts" style="margin-top:12px"><button class="bt" id="cadBaixar">Extrair planilha de cadastro (${ativos.length} ${ativos.length === 1 ? 'item' : 'itens'})</button>${prontos && prontos < ativos.length ? `<button class="bt2" id="cadBaixarVal">Extrair só os validados (${prontos})</button>` : ''}${semPend ? `<button class="bt2" id="cadValTodos">${semPend === 1 ? 'Validar 1 item sem pendência' : `Validar os ${semPend} itens sem pendência`}</button>` : ''}</div>
+      <p class="sm mut" style="margin-top:8px">A planilha sai no modelo do Sigra (abas Itens e Operadores), com tudo o que o Confere conseguiu preencher a partir dos documentos do processo. Cód. Registro fica em branco: quem atribui é o Portal Único depois do registro.${faltando ? ` <b style="color:#b8620e">${faltando} ${faltando === 1 ? 'item ainda tem' : 'itens ainda têm'} informação faltando (veja a coluna Situação): completar aqui ou na planilha antes de subir no Sigra.</b>` : ''}</p>` : ''}</div>`;
     if (!temItens && !S.linhas.length) return cab + '<div class="card empty">Rode a Fase 1, a Fase 2 ou a Fase Extra para o Confere identificar os itens do processo.</div>';
     if (!ativos.length) return cab + `<div class="card empty">${feitos.length ? 'Todos os itens já estão no catálogo.' : 'Todos os itens das análises deste processo já estão no catálogo.'}</div>${S.desativados.length ? htmlDesativados(S) : ''}${feitos.length ? htmlFeitos(S, feitos) : ''}`;
     const ops = `<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><h2 style="margin:0">Operadores (fabricantes)</h2>
@@ -604,7 +606,7 @@
     };
     const redesenhar = () => { const y = window.scrollY; el.innerHTML = htmlCadastro(S); aoContar(contagemCadastro(S)); window.scrollTo(0, y); };
     const linhaDe = e => { const tr = e.target.closest('tr[data-cad]'); return tr ? [tr, S.linhas.find(l => l.chave === tr.dataset.cad)] : [null, null]; };
-    const atualizarLinha = (tr, l) => { tr.querySelector('[data-st]').innerHTML = htmlStatusCad(S, l); const cb = tr.querySelector('[data-cad-val]'); if (cb) cb.checked = ['validado', 'na_planilha'].includes(sitCad(l)); };
+    const atualizarLinha = (tr, l) => { tr.querySelector('[data-st]').innerHTML = htmlStatusCad(S, l); const cb = tr.querySelector('[data-cad-val]'); if (cb) cb.checked = validadoCad(l); };
     try { await carregar(); } catch (e) { el.innerHTML = `<div class="card empty">Não foi possível montar a lista: ${esc(erroMsg(e))}</div>`; aoContar({ erro: true }); return; }
     el.oninput = e => {
       const t = e.target;
@@ -622,11 +624,12 @@
       if (!l) return;
       try {
         if (t.matches('[data-cad-val]')) {
+          const naPlanilha = sitCad(l) === 'na_planilha';
           if (t.checked) {
             const v = valoresCad(S, l), pend = C.cadastro.pendencias(v);
-            if (pend.length) { t.checked = false; toast('Antes de validar, falta: ' + pend.join('; ') + '.', true); return; }
-            await gravarCad(S, l, { denominacao: v.denominacao, descricao: v.descricao, ncm: U.ncmLimpa(v.ncm) || v.ncm, operadores: C.cadastro.listaIds(v.operadores).join(', '), situacao: 'validado', validado_por: EU.email, validado_em: new Date().toISOString() });
-          } else await gravarCad(S, l, { situacao: 'pendente', validado_por: null, validado_em: null });
+            if (pend.length) { t.checked = false; toast('Não dá para validar: ' + pend.join('; ') + '.', true); return; }
+            await gravarCad(S, l, { denominacao: v.denominacao, descricao: v.descricao, ncm: U.ncmLimpa(v.ncm) || v.ncm, operadores: C.cadastro.listaIds(v.operadores).join(', '), situacao: naPlanilha ? 'na_planilha' : 'validado', validado_por: EU.email, validado_em: new Date().toISOString() });
+          } else await gravarCad(S, l, { situacao: naPlanilha ? 'na_planilha' : 'pendente', validado_por: null, validado_em: null });
           redesenhar();
           return;
         }
@@ -658,14 +661,14 @@
         try { await gravarCad(S, l, Object.assign(patch, { situacao: 'pendente', validado_por: null, validado_em: null })); redesenhar(); } catch (er) { toast(erroMsg(er), true); }
         return;
       }
-      const bt = t.closest('#cadValTodos, #cadBaixar');
+      const bt = t.closest('#cadValTodos, #cadBaixar, #cadBaixarVal');
       if (!bt) return;
       bt.disabled = true;
       try {
         const ativos = S.linhas.filter(l => sitCad(l) !== 'cadastrado'), agora = new Date().toISOString();
         if (bt.id === 'cadValTodos') {
-          const alvo = ativos.filter(l => sitCad(l) === 'pendente' && !C.cadastro.pendencias(valoresCad(S, l)).length);
-          const extra = l => { const v = valoresCad(S, l); return { denominacao: v.denominacao, descricao: v.descricao, ncm: U.ncmLimpa(v.ncm) || v.ncm, operadores: C.cadastro.listaIds(v.operadores).join(', '), situacao: 'validado', validado_por: EU.email, validado_em: agora }; };
+          const alvo = ativos.filter(l => !validadoCad(l) && !C.cadastro.pendencias(valoresCad(S, l)).length);
+          const extra = l => { const v = valoresCad(S, l); return { denominacao: v.denominacao, descricao: v.descricao, ncm: U.ncmLimpa(v.ncm) || v.ncm, operadores: C.cadastro.listaIds(v.operadores).join(', '), situacao: sitCad(l) === 'na_planilha' ? 'na_planilha' : 'validado', validado_por: EU.email, validado_em: agora }; };
           const novos = alvo.filter(l => !l.row);
           if (novos.length) {
             const rs = await dados(sb.from('confere_cadastro_itens').insert(novos.map(l => linhaCadNova(S, l, extra(l)))).select());
@@ -676,14 +679,24 @@
           redesenhar();
           return;
         }
-        const lin = ativos.filter(l => ['validado', 'na_planilha'].includes(sitCad(l)));
-        if (!lin.length) { toast('Nenhum item validado para a planilha.', true); return; }
+        // planilha completa (todos os itens fora do catálogo) ou só os validados
+        const lin = bt.id === 'cadBaixarVal' ? ativos.filter(validadoCad) : ativos;
+        if (!lin.length) { toast('Nenhum item para a planilha.', true); return; }
+        const faltam = lin.filter(l => C.cadastro.pendencias(valoresCad(S, l)).length);
         const pl = await baixarPlanilhaCadastro(S, lin);
-        const ids = lin.map(l => l.row.id);
-        const rs = await dados(sb.from('confere_cadastro_itens').update({ situacao: 'na_planilha', planilha_por: EU.email, planilha_em: agora }).in('id', ids).select());
-        lin.forEach(l => Object.assign(l.row, { situacao: 'na_planilha', planilha_por: EU.email, planilha_em: agora }, (rs || []).find(r => r.id === l.row.id) || {}));
-        const pend = ativos.filter(l => sitCad(l) === 'pendente').length;
-        toast(`Planilha gerada com ${lin.length} item(ns).${pend ? ` ${pend} pendente(s) ficaram fora.` : ''}${pl.semCadastro.length ? ` Operador(es) ${pl.semCadastro.join(', ')} sem nome no Confere: a aba Operadores saiu só com o ID.` : ''}`, !!pl.semCadastro.length);
+        const marca = { situacao: 'na_planilha', planilha_por: EU.email, planilha_em: agora };
+        const novos = lin.filter(l => !l.row);
+        if (novos.length) {
+          const rs = await dados(sb.from('confere_cadastro_itens').insert(novos.map(l => linhaCadNova(S, l, marca))).select());
+          rs.forEach(r => { const l = novos.find(x => x.codigo === r.codigo); if (l) l.row = r; });
+        }
+        const ids = lin.filter(l => l.row && !novos.includes(l)).map(l => l.row.id);
+        if (ids.length) {
+          const rs = await dados(sb.from('confere_cadastro_itens').update(marca).in('id', ids).select());
+          lin.filter(l => ids.includes(l.row.id)).forEach(l => Object.assign(l.row, marca, (rs || []).find(r => r.id === l.row.id) || {}));
+        }
+        const fora = ativos.length - lin.length;
+        toast(`Planilha gerada com ${lin.length} ${lin.length === 1 ? 'item' : 'itens'}.${fora ? ` ${fora} não validado(s) ficaram fora.` : ''}${faltam.length ? ` ${faltam.length} com informação faltando: completar antes de subir no Sigra.` : ''}${pl.semId.length ? ` ${pl.semId.length} fabricante(s) sem ID do Sigra foram para a aba Operadores só com nome e país.` : ''}${pl.semCadastro.length ? ` Operador(es) ${pl.semCadastro.join(', ')} sem nome no Confere: a aba Operadores saiu só com o ID.` : ''}`, !!(faltam.length || pl.semCadastro.length));
         redesenhar();
       } catch (er) { toast(erroMsg(er), true); } finally { bt.disabled = false; }
     };

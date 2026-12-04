@@ -99,7 +99,7 @@ A ordem das abas e os nomes estão em `FASES`, `FASE_NUM` e `ORDEM` em `app.js`.
   - NCM: a do TXT; diferença entre documentos vira aviso (a decisão é do cliente);
   - Cód. Registro fica em branco (quem atribui é o Portal Único) e Modalidade é IMPORTACAO;
   - o ID do operador é gerado pelo Sigra; o analista informa uma vez (ou carrega a aba Operadores de uma planilha do Sigra) e o Confere sugere pelo nome do fabricante na invoice ou pelo código do fabricante no TOTVS;
-  - só itens validados vão para a planilha; alterar um item validado faz ele voltar para pendente; quando o código aparece no catálogo, o item passa a "No catálogo".
+  - a planilha sai com todos os itens fora do catálogo e o que der para preencher ("Extrair planilha de cadastro"); há também a opção de extrair só os validados. Fabricante sem ID do Sigra vai para a aba Operadores com nome e país e o ID em branco. Validar é opcional e marca o item revisado; alterar um item validado ou já extraído faz ele voltar para pendente; quando o código aparece no catálogo, o item passa a "No catálogo".
 - **Tratamento dentro do processo:** ocorrências e alertas de catálogo são tratados dentro da página do processo. As telas Ocorrências e Alertas saíram do menu a pedido do Norton.
 - **O que vai para o cliente:** regras internas (`INTERNAS` em `regras.js`) nunca vão para o PDF nem para a planilha. O que vai é escolhido pelo analista (`incluir_pdf`). No PDF, cada documento sai num quadro próprio (barra com o nome e o resumo de AJUSTAR/VALIDAR); quadro que passa de página reabre com "(continuação)".
 

@@ -213,7 +213,16 @@
       if (!o) semCadastro.push(id);
       return [/^\d+$/.test(id) ? Number(id) : id, o ? espacos(o.nome) : '', o ? espacos(o.cidade) : '', o ? espacos(o.estado) : '', o ? espacos(o.pais) : '', o ? espacos(o.cnpj) : ''];
     });
-    return { itens: linhasItens, operadores: linhasOps, semCadastro };
+    // fabricante de item sem operador: entra com nome e país da invoice e o ID em branco, para completar com o ID do Sigra
+    const semId = [], vistos = new Set();
+    itens.filter(l => !listaIds(l.operadores).length && espacos(l.fabricante)).forEach(l => {
+      const k = chaveNome(l.fabricante);
+      if (vistos.has(k)) return;
+      vistos.add(k);
+      semId.push(espacos(l.fabricante));
+      linhasOps.push(['', espacos(l.fabricante).toUpperCase(), '', '', paisSigra(l.fabricantePais), '']);
+    });
+    return { itens: linhasItens, operadores: linhasOps, semCadastro, semId };
   }
 
   C.cadastro = { montar, sugerir, pendencias, linhasPlanilha, denominacao, idioma, paisSigra, chaveNome, chaveTotvs, chavesFabricante, operadoresDoFabricante, listaIds, usaPrefixo, mesmoTexto, MAX_DENOMINACAO, COLUNAS_ITENS, COLUNAS_OPERADORES, MODALIDADE, PAIS_SIGRA };

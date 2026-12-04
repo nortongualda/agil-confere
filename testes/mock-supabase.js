@@ -14,7 +14,9 @@
     confere_ocorrencias: () => ({ id: uuid(), status: 'aberta', criado_em: agora() }),
     confere_alertas: () => ({ id: uuid(), status: 'aberto', criado_em: agora() }),
     confere_cadastro_itens: () => ({ id: uuid(), situacao: 'pendente', origem: {}, criado_por: EU(), criado_em: agora(), atualizado_em: agora() }),
-    confere_operadores_sigra: () => ({ id: uuid(), chaves: [], criado_por: EU(), criado_em: agora(), atualizado_em: agora() })
+    confere_operadores_sigra: () => ({ id: uuid(), chaves: [], criado_por: EU(), criado_em: agora(), atualizado_em: agora() }),
+    confere_biblioteca: () => ({ id: uuid(), ativo: true, criado_por: EU(), criado_em: agora(), atualizado_em: agora() }),
+    confere_falhas_leitura: () => ({ id: uuid(), situacao: 'aberta', pontos: 0, pontos_lista: [], correcoes: [], criado_por: EU(), criado_em: agora() })
   };
   class Q {
     constructor(t) { this.t = t; this.f = []; this.ord = []; this.lim = null; this.rg = null; this.op = 'select'; this.headCount = false; this.count = false; }

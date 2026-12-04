@@ -26,6 +26,7 @@ Site: https://nortongualda.github.io/agil-confere/
   - `js/nucleo/txtnf.js`: validador e corretor do TXT da NF de entrada (layout TOTVS).
   - `js/nucleo/cadastro.js`: itens não publicados no catálogo e linhas da planilha de cadastro do Sigra. Roda também no Node.
   - `js/nucleo/resolucao.js`: Fase 4 · Pós-registro (leitura e conferência da resolução de matéria-prima). Roda também no Node.
+  - `js/nucleo/biblioteca.js`: resumo conferido de uma invoice ou packing list e comparação com uma leitura nova (biblioteca de leitura). Roda também no Node.
   - `js/leitorpdf.js` e `js/leitoria.js`: leitura de PDF; página escaneada vai para a IA pela função `confere-leitura`.
   - `js/pdf.js`: PDF para o cliente (jsPDF).
   - `js/planilha.js`: planilha Excel para o cliente (ExcelJS, carregado sob demanda), leitura da planilha devolvida (SheetJS), planilha de cadastro no modelo do Sigra (`gerarCadastro`) e draft da resolução de matéria-prima (`gerarResolucao`).
@@ -39,7 +40,7 @@ Site: https://nortongualda.github.io/agil-confere/
 - **Acesso:**
   - `confere_usuario()` libera usuários cadastrados em `confere_acesso`;
   - `confere_master()` libera exclusões e gestão (papel master);
-  - os arquivos ficam no bucket `confere` (`processos/<id>/...`).
+  - os arquivos ficam no bucket `confere` (`processos/<id>/...`; biblioteca de leitura em `biblioteca/...` e leituras com falha em `falhas/...`).
   - quem não fez login (papel `anon`) não tem privilégio nas tabelas `confere_*`. Toda tabela nova do Confere precisa de RLS ligado e de `revoke all on table ... from anon` na migração;
   - depois de mudar o banco, rode o verificador de segurança do Supabase (advisors). Os avisos sobre `confere_usuario`, `confere_master`, `confere_nome` e `confere_processar_catalogo` são esperados: as regras de acesso e o app precisam dessas funções, e elas só respondem sobre o próprio usuário ou conferem o acesso antes de agir.
 - **Tabelas principais:**
@@ -56,6 +57,8 @@ Site: https://nortongualda.github.io/agil-confere/
   - `confere_cadastro_itens` (itens não publicados de cada processo: valores revisados e situação);
   - `confere_operadores_sigra` (operadores como estão no Sigra, com o ID do Sigra e as chaves de busca: nome da invoice e código de fabricante do TOTVS);
   - `confere_importadores.modelo_resolucao` (cabeçalho, textos e logo da resolução de matéria-prima do cliente, usados no draft). Fica só no banco: o site é público.
+  - `confere_biblioteca` (documentos com os valores conferidos, o último teste e o teste da versão anterior do leitor; só master grava);
+  - `confere_falhas_leitura` (leituras guardadas pela conferência da leitura: pontos, correções do analista, relato e situação).
 - **Migrações:** em `supabase/migrations/AAAAMMDD[x]_confere_*.sql`, sempre aditivas. Aplique e mantenha o arquivo no repositório.
 - **Funções:**
   - `confere-leitura` faz a leitura por IA; a chave da Anthropic fica só no segredo `ANTHROPIC_API_KEY`;
@@ -140,6 +143,15 @@ Definida com o Norton em 04/12/2026 (`vPos`, `gravarPos`, `vAnalisePos` em `app.
   - total da nota sem o ICMS diferido.
 - **Leitura por IA:** tem limite de gasto mensal definido pelo master. Não chame a função de leitura em testes.
 
+## Biblioteca de leitura e leituras com falha
+
+Definida com o Norton em 04/12/2026 para tornar a leitura de documentos confiável (`vBiblioteca`, `registrarFalha`, `avaliarFalha`, `porNaBiblioteca`, `relerBiblioteca`, `verificarBiblioteca` em `app.js`; `biblioteca.js`). Tela "Biblioteca de leitura" no menu Configuração, só para master.
+
+- **Leituras com falha:** ao confirmar a conferência da leitura, o Confere guarda o arquivo (fora do site público) quando a conferência abriu com 10 pontos ou mais (`LIMITE_PONTOS_FALHA`) ou quando o analista corrigiu item ou total de um PDF com texto. Escaneado só pelos pontos (dígito trocado no OCR é esperado). O analista também pode usar "Reportar erro de leitura" na conferência. O master vê, baixa, põe na biblioteca ou descarta. O contador do menu soma falhas em aberto e documentos da biblioteca que pioraram.
+- **Biblioteca:** documentos reais (PDF com texto ou planilha, nunca escaneado) com os valores certos confirmados por um master: pela conferência da leitura (sem registrar falha) ou pelos valores que o analista já conferiu. Entram por uma leitura com falha ou pelo botão "pôr na biblioteca" na lista de documentos do processo.
+- **Versão do leitor:** é o `?v=` do `pdfgrade.js` no `index.html` (`VERSAO_LEITOR`). Quando um master entra e a versão mudou, o Confere relê a biblioteca sozinho (sem IA), grava o resultado e guarda o da versão anterior para dizer se piorou ou melhorou.
+- **Antes de publicar mudança no leitor** (`pdfgrade.js`, `leitorpdf.js`, leitura de invoice e packing em `base.js`): rode `node testes/biblioteca.mjs tests/biblioteca/<pacote>.json`. O pacote sai da tela ("Baixar pacote para teste"; peça ao Norton se não houver cópia em `tests/biblioteca/`). Tem documentos do cliente: fica só em `tests/`. Saída com código 1 = algum documento piorou em relação à versão publicada: não publique. `--detalhe` lista as diferenças; `--estrito` falha também com documento ainda diferente do conferido.
+
 ## Testes
 
 - **Pasta `tests/`:** fica fora do repositório (`.gitignore`) porque tem documentos reais da Eletra. O site é público pelo GitHub Pages, então **nunca coloque dados de clientes no repositório**.
@@ -153,7 +165,7 @@ Definida com o Norton em 04/12/2026 (`vPos`, `gravarPos`, `vAnalisePos` em `app.
 
 ## Publicação
 
-1. Rode os testes que couberem e confira a sintaxe: `node -e "new Function(require('fs').readFileSync('js/app.js','utf8'))"`.
+1. Rode os testes que couberem e confira a sintaxe: `node -e "new Function(require('fs').readFileSync('js/app.js','utf8'))"`. Mudança no leitor de PDF ou planilha: rode antes o teste da biblioteca de leitura (`testes/biblioteca.mjs`, ver acima).
 2. Troque o `?v=` no `index.html`.
 3. Commit com mensagem em português explicando o porquê e push em `main`.
 4. Ao terminar, conte ao Norton o que muda para quem usa e lembre do Ctrl+F5. Quando mudar uma regra ou uma tela, avise para ele atualizar o documento "Ágil Confere · Fases e verificações" e o manual do time.

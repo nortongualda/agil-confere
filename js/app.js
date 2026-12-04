@@ -156,6 +156,7 @@
       rota();
       contadores();
       setInterval(contadores, 60000);
+      setTimeout(verificarBiblioteca, 5000);
     }
   }
 
@@ -168,6 +169,14 @@
       ]);
       const put = (id, n) => { const e = $(id); if (!e) return; e.textContent = n || 0; e.classList.toggle('z', !n); };
       put('#cntOc', oc.count); put('#cntAl', al.count);
+      if (EU && EU.papel === 'master') {
+        const [fa, bi] = await Promise.all([
+          sb.from('confere_falhas_leitura').select('id', { count: 'exact', head: true }).eq('situacao', 'aberta'),
+          sb.from('confere_biblioteca').select('ultimo_teste,teste_anterior').eq('ativo', true)
+        ]);
+        const piorou = (bi.data || []).filter(b => ['piorou', 'erro'].includes(C.biblioteca.situacao(b.ultimo_teste, b.teste_anterior))).length;
+        put('#cntBib', (fa.count || 0) + piorou);
+      }
     } catch (e) { /* silencioso */ }
   }
   async function carregarFabricantes(forcar) {
@@ -246,6 +255,7 @@
       else if (h === 'historico') await vHistorico();
       else if (h === 'regras') await vRegras();
       else if (h === 'usuarios') await vUsuarios();
+      else if (h === 'biblioteca') await vBiblioteca();
       else await vPainel();
     } catch (e) {
       console.error(e);
@@ -320,7 +330,7 @@
       if (fz === 'nf_entrada') { const an = new Set(porFase[fz].map(a => a.id)); docs.filter(d => d.tipo === 'txt_nf_corrigido' && d.extraido && d.extraido.txt_nf && an.has(d.extraido.txt_nf.analise)).forEach(d => l.push(Object.assign({ usadoEm: [], gerado: true }, d))); }
       return l.sort((a, b) => String(b.enviado_em).localeCompare(String(a.enviado_em)));
     };
-    const linhaDoc = d => `<tr><td>${esc(TIPOS[d.tipo] || d.tipo)}</td><td>${esc(d.arquivo_nome)}</td><td>${esc(nomeUsuario(d.enviado_por))}</td><td>${dataHora(d.enviado_em)}</td>${d.usadoEm ? `<td class="sm">${d.gerado ? 'gerado pelo validador' : d.usadoEm.length ? 'análise' + (d.usadoEm.length > 1 ? 's' : '') + ' nº ' + d.usadoEm.sort((a, b) => a - b).join(', ') : ''}</td>` : ''}<td style="white-space:nowrap">${d.storage_path ? `<button class="bt3" data-doc="${esc(d.storage_path)}" data-nome="${esc(d.arquivo_nome)}">baixar</button>` : ''}${d.storage_path && /\.(pdf|jpe?g|png)$/i.test(d.arquivo_nome) && ['invoice', 'packing', 'invoice_packing', 'bl'].includes(d.tipo) ? ` <button class="bt3" data-reler="${d.id}" title="Lê de novo o arquivo já enviado, com o leitor atual">ler novamente</button>` : ''}</td></tr>`;
+    const linhaDoc = d => `<tr><td>${esc(TIPOS[d.tipo] || d.tipo)}</td><td>${esc(d.arquivo_nome)}</td><td>${esc(nomeUsuario(d.enviado_por))}</td><td>${dataHora(d.enviado_em)}</td>${d.usadoEm ? `<td class="sm">${d.gerado ? 'gerado pelo validador' : d.usadoEm.length ? 'análise' + (d.usadoEm.length > 1 ? 's' : '') + ' nº ' + d.usadoEm.sort((a, b) => a - b).join(', ') : ''}</td>` : ''}<td style="white-space:nowrap">${d.storage_path ? `<button class="bt3" data-doc="${esc(d.storage_path)}" data-nome="${esc(d.arquivo_nome)}">baixar</button>` : ''}${d.storage_path && /\.(pdf|jpe?g|png)$/i.test(d.arquivo_nome) && ['invoice', 'packing', 'invoice_packing', 'bl'].includes(d.tipo) ? ` <button class="bt3" data-reler="${d.id}" title="Lê de novo o arquivo já enviado, com o leitor atual">ler novamente</button>` : ''}${EU.papel === 'master' && d.storage_path && /\.(pdf|xlsx|xlsm|xls)$/i.test(d.arquivo_nome) && ['invoice', 'packing', 'invoice_packing'].includes(d.tipo) ? ` <button class="bt3" data-pbib="${d.id}" title="Guarda este arquivo com os valores certos, para testar o leitor a cada versão nova">pôr na biblioteca</button>` : ''}</td></tr>`;
     const painel = fz => {
       if (fz === 'cadastro') return '<div id="cadPainel"></div>';
       const l = porFase[fz], u = l[0], dl = docsDaFase(fz), nf = fz === 'nf_entrada';
@@ -381,6 +391,7 @@
       const gp = e.target.closest('[data-gpdf]'); if (gp) { e.stopPropagation(); location.hash = 'a-' + gp.dataset.gpdf + '-pdf'; return; }
       const d = e.target.closest('[data-doc]'); if (d) return baixarArquivo(d.dataset.doc, d.dataset.nome);
       const rl = e.target.closest('[data-reler]'); if (rl) return lerNovamente(p, docs.find(x => x.id === rl.dataset.reler));
+      const pb = e.target.closest('[data-pbib]'); if (pb) { const d = docs.find(x => x.id === pb.dataset.pbib); return porNaBiblioteca({ arquivo_nome: d.arquivo_nome, storage_path: d.storage_path, tipo: d.tipo === 'packing' ? 'packing' : 'invoice', processo_ref: p.ref_cliente }); }
       const tr = e.target.closest('tr[data-a]'); if (tr) location.hash = 'a-' + tr.dataset.a;
     };
     $('#bEdit').onclick = () => modal({
@@ -732,8 +743,9 @@
         toast('Leitura atualizada. Agora use "Reanalisar" na fase deste documento.');
         rota();
       };
-      if (leituraPendente(x)) telaConferencia(slot, x, salvar);
-      else modal({ titulo: 'Leitura concluída', corpo: `<p>${resumoDoc(slot, x)}</p><p class="sm mut">Nada a conferir: itens, totais e numeração fecham. Quer substituir a leitura anterior por esta?</p>`, botoes: [{ txt: 'Cancelar' }, { txt: 'Conferir mesmo assim', cls: 'bt2', acao: () => { telaConferencia(slot, x, salvar); } }, { txt: 'Usar esta leitura', cls: 'bt', acao: salvar }] });
+      const ctx = { fase: null, processoId: p.id, processoRef: p.ref_cliente };
+      if (leituraPendente(x)) telaConferencia(slot, x, salvar, ctx);
+      else modal({ titulo: 'Leitura concluída', corpo: `<p>${resumoDoc(slot, x)}</p><p class="sm mut">Nada a conferir: itens, totais e numeração fecham. Quer substituir a leitura anterior por esta?</p>`, botoes: [{ txt: 'Cancelar' }, { txt: 'Conferir mesmo assim', cls: 'bt2', acao: () => { telaConferencia(slot, x, salvar, ctx); } }, { txt: 'Usar esta leitura', cls: 'bt', acao: salvar }] });
     } catch (e) { m.fechar(); SLOTS_VIVOS = null; toast(erroMsg(e), true); }
   }
 
@@ -752,13 +764,14 @@
     const caixas = (L.imagens || []).filter(p => pgs.includes(p.numero)).flatMap(p => p.caixas || []);
     return caixas.some(b => b.y0 > 0.2 && (b.x1 - b.x0) * (b.y1 - b.y0) < 0.5) ? 'imagem' : 'sem_imagem';
   }
-  async function lerArquivo(file, progresso, alvo) {
+  // opc.semIA: releitura da biblioteca (nunca chama a leitura por IA, que tem custo)
+  async function lerArquivo(file, progresso, alvo, opc) {
     const buf = await file.arrayBuffer();
     const hash = await hashArquivo(buf);
     const nome = file.name;
     if (/\.(pdf|jpe?g|png)$/i.test(nome)) {
       const ehPdf = /\.pdf$/i.test(nome);
-      const ia = window.ConfereIA ? await window.ConfereIA.status() : null;
+      const ia = opc && opc.semIA ? null : window.ConfereIA ? await window.ConfereIA.status() : null;
       const L = ehPdf ? await window.ConfereLeitor.lerPDF(buf, { nome, progresso, ia }) : await window.ConfereLeitor.lerImagem(file, { nome, progresso, ia });
       const leitura = { origem: L.ia && !L.ocr ? 'ia' : L.ocr ? 'ocr' : 'pdf', paginas: L.paginas, confianca: L.confianca, duvidosas: L.palavrasDuvidosas, tempo: L.tempo, segmentos: L.segmentos, ia: L.ia || null, avisos: L.avisos || [] };
       if (L.ia && window.ConfereIA) window.ConfereIA.status(true);
@@ -809,6 +822,7 @@
     if (com.invoice || com.packing) return { file, buf, hash, nome, tipo: com.invoice && com.packing ? 'invoice_packing' : com.invoice ? 'invoice' : 'packing', invoice: com.invoice, packing: com.packing, abas: com.abas };
     return { file, buf, hash, nome, tipo: 'erro', erro: 'Não reconheci esta planilha como invoice, packing list, BL ou relatório de itens.' };
   }
+  window.ConfereApp = Object.assign(window.ConfereApp || {}, { lerArquivo });
   function resumoDoc(slot, x) {
     const L = [];
     if (slot === 'flexus' && x.flexus) { const f = x.flexus; return `<b>${f.itens.length} itens da DUIMP</b>${f.processos.length ? ' · ' + esc(f.processos.join(', ')) : ''}${f.avisos.length ? `<div class="warn">${esc(f.avisos.join(' '))}</div>` : ''}`; }
@@ -913,8 +927,64 @@
     if (x.leitura.origem === 'ia' && (x.abasPdf || []).some(a => (a.confs || []).some(r => (r || []).some(v => v != null && v < 80)))) return true;
     return docsDoSlot(x).some(([t, d]) => (t !== 'bl' && checagens(d, t, x).length) || OBRIG[t].some(c => { const v = pegar(d.cab, c); return v == null || v === ''; }));
   }
-  function telaConferencia(slot, x, aoConfirmar) {
+  /* ---------------- leituras com falha: o arquivo fica guardado para melhorar o leitor ---------------- */
+  // guarda quando a conferência abre com muitos pontos, quando o analista corrige item ou total de um PDF com texto
+  // (nesse caso a leitura deveria sair certa) ou quando ele reporta o erro. Escaneado só pelos pontos: dígito trocado no OCR é esperado.
+  const LIMITE_PONTOS_FALHA = 10;
+  const VERSAO_LEITOR = (() => { const sc = document.querySelector('script[src*="pdfgrade.js"]'); const m = sc && /[?&]v=([^&]+)/.exec(sc.getAttribute('src')); return m ? m[1] : 'sem versão'; })();
+  const pontosDaLeitura = x => docsDoSlot(x).filter(([t]) => t !== 'bl').flatMap(([t, d]) => checagens(d, t, x).map(c => ({ documento: t, ponto: c.msg })));
+  async function guardarArquivo(pasta, x) {
+    const caminho = `${pasta}/${x.hash.slice(0, 20)}/${nomeSeguro(x.nome)}`;
+    const up = await sb.storage.from('confere').upload(caminho, x.file, { upsert: false, contentType: x.file.type || 'application/octet-stream' });
+    if (up.error && !/exist|duplicate/i.test(up.error.message || '') && String(up.error.statusCode) !== '409') throw up.error;
+    return caminho;
+  }
+  async function registrarFalha(x, ctx, motivo, relato) {
+    if (!x || !x.file || !x.hash) return null;
+    const c = ctx || {}, pts = x.pontosIniciais || pontosDaLeitura(x), rv = x.revisado;
+    const caminho = await guardarArquivo('falhas', x);
+    const [r] = await dados(sb.from('confere_falhas_leitura').insert({
+      importador_id: IMP.id, processo_id: c.processoId || null, processo_ref: c.processoRef || (x.invoice && x.invoice.cab && x.invoice.cab.ipRef) || null, fase: c.fase || null,
+      arquivo_nome: x.nome, storage_path: caminho, arquivo_hash: x.hash, tamanho: x.file.size, origem: x.leitura ? x.leitura.origem : 'planilha',
+      motivo, relato: relato || null, pontos: pts.length, pontos_lista: pts.slice(0, 80), correcoes: rv ? rv.alteracoes.slice(0, 300) : [],
+      conferido: rv ? C.biblioteca.resumo(x) : null, versao_leitor: VERSAO_LEITOR
+    }).select('id'));
+    x.falhaId = r.id;
+    contadores();
+    return r.id;
+  }
+  function avaliarFalha(x, ctx) {
+    if (!x || !x.file || (ctx && ctx.biblioteca)) return;
+    const alt = (x.revisado && x.revisado.alteracoes) || [];
+    if (x.falhaId) { // já reportada: completa com o que o analista corrigiu na conferência
+      sb.from('confere_falhas_leitura').update({ correcoes: alt.slice(0, 300), conferido: C.biblioteca.resumo(x) }).eq('id', x.falhaId).then(r => { if (r.error) console.warn('falha de leitura', r.error); });
+      return;
+    }
+    const n = (x.pontosIniciais || []).length;
+    const corrigiu = x.leitura && x.leitura.origem === 'pdf' && alt.some(a => a.item != null || /^totais\./.test(a.campo));
+    if ((n < LIMITE_PONTOS_FALHA && !corrigiu) || x.registrandoFalha) return;
+    x.registrandoFalha = true;
+    registrarFalha(x, ctx, 'automatico')
+      .then(() => toast(`${n >= LIMITE_PONTOS_FALHA ? `A leitura deste arquivo abriu com ${n} pontos para conferir` : 'A leitura deste PDF precisou de correção'}: o arquivo foi guardado para melhorar o leitor.`))
+      .catch(e => { x.registrandoFalha = false; console.warn('falha de leitura', e); });
+  }
+  function reportarFalha(x, ctx) {
+    modal({
+      titulo: 'Reportar erro de leitura',
+      corpo: `<p class="sm">O arquivo fica guardado no Confere (fora do site público) com a sua descrição, para corrigir o leitor. A conferência continua aberta.</p><label class="f">O que saiu errado na leitura</label><textarea class="in" id="fRel" placeholder="Ex.: a partir do item 12 o peso líquido saiu na coluna do bruto; a descrição do item 5 juntou com a do 6"></textarea>`,
+      botoes: [{ txt: 'Cancelar' }, { txt: 'Enviar', cls: 'bt', acao: async f => {
+        const rel = $('#fRel', f).value.trim();
+        if (!rel) { toast('Descreva em poucas palavras o que saiu errado.', true); return false; }
+        if (x.falhaId) await dados(sb.from('confere_falhas_leitura').update({ motivo: 'reportado', relato: rel }).eq('id', x.falhaId));
+        else await registrarFalha(x, ctx, 'reportado', rel);
+        toast('Erro de leitura reportado. O arquivo ficou guardado para o master.');
+      } }]
+    });
+  }
+  function telaConferencia(slot, x, aoConfirmar, ctx) {
     const docs = docsDoSlot(x);
+    const bib = !!(ctx && ctx.biblioteca);
+    if (!x.pontosIniciais && !x.revisado && !bib) x.pontosIniciais = pontosDaLeitura(x);
     const confDe = (doc, i, campo) => {
       const aba = (x.abasPdf || []).find(a => a.nome === doc.aba);
       const ci = doc.cab && doc.cab.colIdx ? doc.cab.colIdx[campo] : null;
@@ -936,8 +1006,8 @@
     const ckAtual = {};
     const m = modal({
       titulo: 'Conferir leitura · ' + x.nome, largo: true,
-      corpo: `<div class="rv"><p class="sm">${x.leitura.origem === 'ia' ? 'Documento <b>escaneado lido por IA</b>: os números foram copiados como estão impressos. Campos em amarelo são trechos que a IA não conseguiu ler com segurança.' : x.leitura.origem === 'ocr' ? 'Documento <b>escaneado</b>: o texto foi reconhecido da imagem e pode ter dígitos trocados. Campos em amarelo foram lidos com pouca confiança.' : 'Documento lido do texto do PDF.'} Confira com o original e corrija o que estiver diferente. As correções ficam registradas no histórico. <a href="${url}" target="_blank" rel="noopener">Abrir o PDF original</a></p>${html}</div>`,
-      botoes: [{ txt: 'Cancelar' }, { txt: 'Confirmar leitura', cls: 'bt', acao: f => {
+      corpo: `<div class="rv">${ctx && ctx.aviso ? `<div class="aviso">${ctx.aviso}</div>` : ''}<p class="sm">${x.leitura.origem === 'ia' ? 'Documento <b>escaneado lido por IA</b>: os números foram copiados como estão impressos. Campos em amarelo são trechos que a IA não conseguiu ler com segurança.' : x.leitura.origem === 'ocr' ? 'Documento <b>escaneado</b>: o texto foi reconhecido da imagem e pode ter dígitos trocados. Campos em amarelo foram lidos com pouca confiança.' : x.leitura.origem === 'planilha' ? 'Documento lido da planilha.' : 'Documento lido do texto do PDF.'} Confira com o original e corrija o que estiver diferente. ${bib ? '' : 'As correções ficam registradas no histórico. '}<a href="${url}" target="_blank" rel="noopener">Abrir o ${x.leitura.origem === 'planilha' ? 'arquivo' : 'PDF'} original</a></p>${html}</div>`,
+      botoes: [{ txt: 'Cancelar' }].concat(bib ? [] : [{ txt: 'Reportar erro de leitura', cls: 'bt3', acao: () => { reportarFalha(x, ctx); return false; } }]).concat([{ txt: bib ? 'Confirmar valores' : 'Confirmar leitura', cls: 'bt', acao: f => {
         atualizar();
         const semDecisao = Object.entries(ckAtual).flatMap(([t, l]) => l.filter(c => !confirmados.has(t + '|' + c.id)));
         if (semDecisao.length) { toast(`Faltam ${semDecisao.length} ponto(s) sem decisão: corrija o valor ou marque que o documento está assim.`, true); const el = $('.ckbox', f); if (el) el.scrollIntoView({ block: 'center' }); return false; }
@@ -956,9 +1026,10 @@
         const conf = Object.entries(ckAtual).flatMap(([t, l]) => l.filter(c => confirmados.has(t + '|' + c.id)).map(c => ({ documento: t, id: c.id, ponto: c.msg })));
         x.revisado = { por: EU.email, em: new Date().toISOString(), alteracoes: alt, confirmados: [...confirmados], pontosConfirmados: conf };
         URL.revokeObjectURL(url);
-        toast(alt.length ? `Leitura conferida com ${alt.length} correção(ões).` : 'Leitura conferida.');
+        if (!bib) toast(alt.length ? `Leitura conferida com ${alt.length} correção(ões).` : 'Leitura conferida.');
+        avaliarFalha(x, ctx);
         if (aoConfirmar) aoConfirmar();
-      } }]
+      } }])
     });
     const atualizar = () => {
       docs.forEach(([t, d]) => {
@@ -980,6 +1051,8 @@
     atualizar();
   }
 
+  // processo e fase do envio, para registrar a leitura com falha
+  const ctxDoEnvio = (S, procs) => { const p = (procs || []).find(q => q.id === S.proc); const rc = $('#nRc'); return { fase: S.fase, processoId: p ? p.id : null, processoRef: p ? p.ref_cliente : (rc && rc.value.trim()) || null }; };
   async function vNova(arg) {
     const [procId, faseQ] = String(arg || '').split('~');
     const procs = await dados(sb.from('confere_processos').select('id,ref_cliente,ref_agil,invoice,status').eq('importador_id', IMP.id).order('atualizado_em', { ascending: false }).limit(500));
@@ -1079,7 +1152,7 @@
     drops.addEventListener('drop', e => { e.preventDefault(); $$('.drop').forEach(x => x.classList.remove('on')); const alvo = e.target.closest('.drop'); atribuir([...e.dataTransfer.files], alvo && alvo.dataset.slot); });
     drops.addEventListener('change', e => { const i = e.target.closest('input[data-in]'); if (i && i.files.length) { atribuir([...i.files], i.dataset.in); i.value = ''; } const a = e.target.closest('input[data-ant]'); if (a) S.anteriores[a.dataset.ant].usar = a.checked; });
     drops.addEventListener('redesenhar', () => desenharSlots());
-    drops.addEventListener('click', e => { const ct = e.target.closest('[data-corrtxt]'); if (ct) return corrigirTxtDoEnvio(); const l = e.target.closest('[data-limpa]'); if (l) { delete S.slots[l.dataset.limpa]; desenharSlots(); } const r = e.target.closest('[data-rev]'); if (r) { const x = S.slots[r.dataset.rev]; if (x) telaConferencia(r.dataset.rev, x, desenharSlots); } });
+    drops.addEventListener('click', e => { const ct = e.target.closest('[data-corrtxt]'); if (ct) return corrigirTxtDoEnvio(); const l = e.target.closest('[data-limpa]'); if (l) { delete S.slots[l.dataset.limpa]; desenharSlots(); } const r = e.target.closest('[data-rev]'); if (r) { const x = S.slots[r.dataset.rev]; if (x) telaConferencia(r.dataset.rev, x, desenharSlots, ctxDoEnvio(S, procs)); } });
     $('#bRodar').onclick = () => rodar(S, procs);
     if (procId) { S.proc = procId; if (['pre_alerta', 'pre_registro', 'invoice_catalogo', 'flexus'].includes(faseQ)) S.fase = faseQ; else { const an = await dados(sb.from('confere_analises').select('fase').eq('processo_id', procId).order('criado_em', { ascending: false }).limit(1)); if (an[0] && an[0].fase === 'pre_alerta') S.fase = 'pre_registro'; } marcarFase(); }
     await carregarAnteriores();
@@ -1193,7 +1266,7 @@
       const refCliente = proc ? proc.ref_cliente : $('#nRc').value.trim();
       if (!refCliente) throw new Error('Informe a referência do cliente (IP) ou escolha um processo.');
       const pend = Object.entries(S.slots).find(([, x]) => x && !x.erro && x.file && leituraPendente(x));
-      if (pend) { telaConferencia(pend[0], pend[1], () => { $('#drops') && $('#drops').dispatchEvent(new Event('redesenhar')); }); throw new Error(`Confira a leitura de "${pend[1].nome}" antes de rodar a análise.`); }
+      if (pend) { telaConferencia(pend[0], pend[1], () => { $('#drops') && $('#drops').dispatchEvent(new Event('redesenhar')); }, ctxDoEnvio(S, procs)); throw new Error(`Confira a leitura de "${pend[1].nome}" antes de rodar a análise.`); }
       // documentos: novos ou reaproveitados
       const docs = {}, usados = [];
       const pegarAnterior = async k => {
@@ -1467,7 +1540,7 @@
     dr.addEventListener('dragover', e => { e.preventDefault(); const d = e.target.closest('.drop'); $$('.drop').forEach(x => x.classList.toggle('on', x === d)); });
     dr.addEventListener('drop', e => { e.preventDefault(); $$('.drop').forEach(x => x.classList.remove('on')); const d = e.target.closest('.drop'); const f = e.dataTransfer.files[0]; if (d && f) atribuir(d.dataset.nfslot, f); });
     dr.addEventListener('change', e => { const i = e.target.closest('input[data-nfin]'); if (i && i.files.length) { atribuir(i.dataset.nfin, i.files[0]); i.value = ''; } const a = e.target.closest('input[data-nfant]'); if (a) usar[a.dataset.nfant] = a.checked; });
-    dr.addEventListener('click', e => { const l = e.target.closest('[data-nflimpa]'); if (l) { S[l.dataset.nflimpa] = null; desenhar(); } if (e.target.closest('[data-nfrev]')) telaConferencia('invoice', S.invoice, desenhar); });
+    dr.addEventListener('click', e => { const l = e.target.closest('[data-nflimpa]'); if (l) { S[l.dataset.nflimpa] = null; desenhar(); } if (e.target.closest('[data-nfrev]')) telaConferencia('invoice', S.invoice, desenhar, { fase: 'nf_entrada', processoId: p.id, processoRef: p.ref_cliente }); });
     desenhar();
     $('#bNFval').onclick = async () => {
       const bt = $('#bNFval');
@@ -1485,7 +1558,7 @@
           }
         }
         if (!E.txt) throw new Error('Envie o TXT da NF de entrada (ou marque para reaproveitar o anterior).');
-        if (E.invoice && E.invoice.file && leituraPendente(E.invoice)) { telaConferencia('invoice', E.invoice, desenhar); throw new Error('Confira a leitura da invoice antes de validar.'); }
+        if (E.invoice && E.invoice.file && leituraPendente(E.invoice)) { telaConferencia('invoice', E.invoice, desenhar, { fase: 'nf_entrada', processoId: p.id, processoRef: p.ref_cliente }); throw new Error('Confira a leitura da invoice antes de validar.'); }
         const an = await gravarNF(p, E, prog);
         location.hash = 'a-' + an.id + '-nova';
       } catch (e) { prog(''); toast(erroMsg(e), true); }
@@ -2437,6 +2510,193 @@
     };
     ['#hAn', '#hFa', '#hMes'].forEach(s => $(s).onchange = desenhar);
     $('#hT').onclick = e => { const tr = e.target.closest('tr[data-a]'); if (tr) location.hash = 'a-' + tr.dataset.a; };
+    desenhar();
+  }
+
+  /* ---------------- biblioteca de leitura (master) ---------------- */
+  // Documentos reais com os valores certos (conferidos por um master). A cada versão nova do leitor o Confere relê
+  // todos e compara; também recebe as leituras com falha guardadas na conferência da leitura.
+  const B_ = () => C.biblioteca;
+  const SIT_BIB = { ok: ['sev-ok', 'Igual ao conferido'], corrigido: ['sev-ok', 'Passou a sair certo'], piorou: ['sev-bloqueante', 'Piorou'], melhorou: ['sev-alerta', 'Melhorou, ainda diferente'], diferente: ['sev-alerta', 'Diferente do conferido'], erro: ['sev-bloqueante', 'Erro ao reler'], sem_teste: ['sev-info', 'Não testado'] };
+  const ORIGEM_LEITURA = { pdf: 'PDF com texto', ocr: 'escaneado (OCR)', ia: 'escaneado (IA)', planilha: 'planilha' };
+  const SIT_FALHA = { aberta: ['sev-alerta', 'Em aberto'], na_biblioteca: ['sev-ok', 'Na biblioteca'], descartada: ['sev-info', 'Descartada'] };
+  let RELENDO = null;
+  const mimeDe = nome => /\.pdf$/i.test(nome) ? 'application/pdf' : /\.png$/i.test(nome) ? 'image/png' : /\.jpe?g$/i.test(nome) ? 'image/jpeg' : /\.csv$/i.test(nome) ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  async function arquivoDoStorage(caminho, nome) {
+    const { data, error } = await sb.storage.from('confere').download(caminho);
+    if (error) throw error;
+    return new File([data], nome, { type: mimeDe(nome) });
+  }
+  const slotDoTipo = t => t === 'packing' ? 'packing' : 'invoice';
+  const sitBib = b => B_().situacao(b.ultimo_teste, b.teste_anterior);
+  async function relerUm(b) {
+    try {
+      const file = await arquivoDoStorage(b.storage_path, b.arquivo_nome);
+      const x = await lerArquivo(file, () => {}, slotDoTipo(b.tipo), { semIA: true });
+      if (x.tipo === 'erro') throw new Error(x.erro);
+      const r = B_().comparar(b.esperado, B_().resumo(x));
+      if (x.leitura && x.leitura.origem !== 'pdf') r.aviso = 'o arquivo foi lido como escaneado';
+      return r;
+    } catch (e) { return { erro: erroMsg(e), total: null }; }
+  }
+  // relê os documentos com o leitor desta versão e grava o resultado; a versão anterior fica para comparar (piorou ou melhorou)
+  async function relerBiblioteca(lista, progresso) {
+    if (RELENDO) return RELENDO;
+    RELENDO = (async () => {
+      const out = [];
+      for (const [k, b] of lista.entries()) {
+        if (progresso) progresso(`Relendo ${k + 1} de ${lista.length}: ${b.arquivo_nome}`);
+        const r = Object.assign(await relerUm(b), { versao: VERSAO_LEITOR, em: new Date().toISOString() });
+        const novaVersao = !!b.ultimo_teste_versao && b.ultimo_teste_versao !== VERSAO_LEITOR;
+        const upd = { ultimo_teste: r, ultimo_teste_em: r.em, ultimo_teste_versao: VERSAO_LEITOR };
+        if (novaVersao) upd.teste_anterior = b.ultimo_teste;
+        const { error } = await sb.from('confere_biblioteca').update(upd).eq('id', b.id);
+        if (error) console.warn('biblioteca', error);
+        Object.assign(b, upd);
+        out.push({ b, r, sit: sitBib(b) });
+      }
+      return out;
+    })();
+    try { return await RELENDO; } finally { RELENDO = null; }
+  }
+  // ao entrar (master): se o leitor mudou desde o último teste, relê a biblioteca sozinho e avisa
+  async function verificarBiblioteca() {
+    if (!EU || EU.papel !== 'master') return;
+    try {
+      const l = await dados(sb.from('confere_biblioteca').select('*').eq('ativo', true));
+      const pend = l.filter(b => b.ultimo_teste_versao !== VERSAO_LEITOR);
+      if (!pend.length) return;
+      const res = await relerBiblioteca(pend);
+      const ruins = res.filter(r => r.sit === 'piorou' || r.sit === 'erro'), certos = res.filter(r => r.sit === 'corrigido');
+      if (ruins.length) toast(`Leitor atualizado: ${ruins.length} documento(s) da biblioteca de leitura passaram a sair diferente do conferido. Veja em Biblioteca de leitura.`, true);
+      else toast(`Leitor atualizado: ${res.length} documento(s) da biblioteca relidos, nenhum piorou${certos.length ? ` e ${certos.length} passaram a sair certos` : ''}.`);
+      contadores();
+      if (location.hash === '#biblioteca') rota();
+    } catch (e) { console.warn('biblioteca', e); }
+  }
+  // põe um arquivo na biblioteca: relê com o leitor atual e o master confirma os valores certos
+  async function porNaBiblioteca(fonte, depois) {
+    const m = modal({ titulo: 'Biblioteca de leitura · ' + fonte.arquivo_nome, corpo: '<p class="sm" id="bbPr">Baixando o arquivo…</p>', botoes: [] });
+    const pr = t => { const e = $('#bbPr', m.el); if (e) e.textContent = t; };
+    try {
+      const file = await arquivoDoStorage(fonte.storage_path, fonte.arquivo_nome);
+      const x = await lerArquivo(file, pr, fonte.tipo === 'packing' ? 'packing' : 'invoice', { semIA: true });
+      m.fechar();
+      if (x.tipo === 'erro' || !(x.invoice || x.packing)) throw new Error('Não reconheci invoice nem packing list neste arquivo.');
+      if (x.leitura && x.leitura.origem !== 'pdf') throw new Error('Documento escaneado não entra na biblioteca: a leitura dele depende do reconhecimento da imagem e não serve de referência fixa para testar o leitor.');
+      if (!x.leitura) x.leitura = { origem: 'planilha' };
+      const lidoHoje = JSON.parse(JSON.stringify(B_().resumo(x)));
+      const [ja] = await dados(sb.from('confere_biblioteca').select('id').eq('importador_id', IMP.id).eq('arquivo_hash', x.hash));
+      if (ja) throw new Error('Este arquivo já está na biblioteca de leitura.');
+      const gravar = async esperado => {
+        if (!B_().tipoDe(esperado)) throw new Error('Nada a guardar: a conferência não tem invoice nem packing list.');
+        const caminho = await guardarArquivo('biblioteca', x);
+        const teste = Object.assign(B_().comparar(esperado, lidoHoje), { versao: VERSAO_LEITOR, em: new Date().toISOString() });
+        const f = fonte.falha;
+        const nota = !f ? null : f.relato ? 'Reportado: ' + f.relato : f.pontos >= LIMITE_PONTOS_FALHA ? `Leitura com ${f.pontos} pontos para conferir` : `Leitura com ${(f.correcoes || []).length} correção(ões) do analista`;
+        const [b] = await dados(sb.from('confere_biblioteca').insert({ importador_id: IMP.id, arquivo_nome: x.nome, storage_path: caminho, arquivo_hash: x.hash, tamanho: x.file.size, tipo: B_().tipoDe(esperado), origem: x.leitura.origem === 'planilha' ? 'planilha' : 'pdf', esperado, nota, processo_ref: fonte.processo_ref || (f && f.processo_ref) || null, ultimo_teste: teste, ultimo_teste_em: teste.em, ultimo_teste_versao: VERSAO_LEITOR }).select('id'));
+        await dados(sb.from('confere_falhas_leitura').update({ situacao: 'na_biblioteca', biblioteca_id: b.id, tratado_por: EU.email, tratado_em: new Date().toISOString() }).eq('arquivo_hash', x.hash).eq('situacao', 'aberta'));
+        toast(teste.total ? `Documento guardado na biblioteca. O leitor de hoje ainda erra ${teste.total} valor(es) dele: fica marcado para corrigir.` : 'Documento guardado na biblioteca. O leitor de hoje já lê tudo certo.');
+        contadores();
+        if (depois) depois();
+      };
+      const conferir = () => telaConferencia(slotDoTipo(fonte.tipo), x, () => gravar(B_().resumo(x)).catch(e => toast(erroMsg(e), true)), { biblioteca: true, aviso: '<b>Biblioteca de leitura.</b> Confira com o original e corrija o que estiver diferente. Os valores que você confirmar aqui viram a referência fixa: a cada versão nova do leitor, o Confere relê este arquivo e compara com eles.' });
+      const f = fonte.falha;
+      if (f && f.conferido && B_().tipoDe(f.conferido)) {
+        const c = B_().comparar(f.conferido, lidoHoje);
+        modal({
+          titulo: 'Valores conferidos pelo analista', largo: true,
+          corpo: `<p>${esc(nomeUsuario(f.criado_por))} conferiu este arquivo em ${dataHora(f.criado_em)}${f.correcoes && f.correcoes.length ? `, com ${f.correcoes.length} correção(ões)` : ''}.</p><p>${c.total ? `A leitura de hoje difere em <b>${c.total}</b> valor(es) do que foi conferido:` : 'A leitura de hoje já sai igual ao que foi conferido.'}</p>${c.total ? `<ul class="difl">${c.difs.slice(0, 15).map(d => `<li>${esc(B_().descrever(d))}</li>`).join('')}${c.total > 15 ? `<li class="mut">e mais ${c.total - 15}</li>` : ''}</ul>` : ''}<p class="sm mut">Use os valores do analista se a conferência dele foi feita com cuidado. Na dúvida, confira de novo com o original.</p>`,
+          botoes: [{ txt: 'Cancelar' }, { txt: 'Conferir de novo', cls: 'bt2', acao: () => { conferir(); } }, { txt: 'Usar os valores do analista', cls: 'bt', acao: () => gravar(f.conferido) }]
+        });
+      } else conferir();
+    } catch (e) { m.fechar(); toast(erroMsg(e), true); }
+  }
+  async function baixarPacote(bib, pr) {
+    const ativos = bib.filter(b => b.ativo), documentos = [];
+    const base64 = blob => new Promise((ok, erro) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => erro(r.error); r.readAsDataURL(blob); });
+    for (const [k, b] of ativos.entries()) {
+      pr(`Baixando ${k + 1} de ${ativos.length}: ${b.arquivo_nome}`);
+      const { data, error } = await sb.storage.from('confere').download(b.storage_path);
+      if (error) throw error;
+      documentos.push({ id: b.id, arquivo_nome: b.arquivo_nome, tipo: b.tipo, origem: b.origem, nota: b.nota, processo_ref: b.processo_ref, esperado: b.esperado, ultimo_teste: b.ultimo_teste, ultimo_teste_versao: b.ultimo_teste_versao, conteudo: await base64(data) });
+    }
+    baixar(new Blob([JSON.stringify({ formato: 'confere-biblioteca-1', gerado_em: new Date().toISOString(), versao_leitor: VERSAO_LEITOR, documentos })], { type: 'application/json' }), `biblioteca-leitura-${new Date().toISOString().slice(0, 10)}.json`);
+  }
+  function verFalha(f) {
+    const ct = f.correcoes || [], pt = f.pontos_lista || [];
+    modal({
+      titulo: 'Leitura com falha · ' + f.arquivo_nome, largo: true,
+      corpo: `<dl class="kv"><dt>Processo</dt><dd>${esc(f.processo_ref ? 'IP ' + f.processo_ref : '—')}${f.fase ? ' · ' + esc(FASE_TITULO[f.fase] || f.fase) : ''}</dd><dt>Leitura</dt><dd>${esc(ORIGEM_LEITURA[f.origem] || f.origem || '—')} · versão do leitor ${esc(f.versao_leitor || '—')}</dd><dt>Registro</dt><dd>${f.motivo === 'reportado' ? 'reportado' : 'automático'} por ${esc(nomeUsuario(f.criado_por))} em ${dataHora(f.criado_em)}</dd></dl>
+        ${f.relato ? `<p><b>Relato:</b> ${esc(f.relato)}</p>` : ''}
+        <h3 style="margin:14px 0 4px">Pontos da conferência (${f.pontos})</h3>${pt.length ? `<ul class="difl">${pt.map(x => `<li>${esc(B_().NOME_DOC[x.documento] || x.documento)}: ${esc(x.ponto)}</li>`).join('')}${f.pontos > pt.length ? `<li class="mut">e mais ${f.pontos - pt.length}</li>` : ''}</ul>` : '<p class="sm mut">Nenhum.</p>'}
+        <h3 style="margin:14px 0 4px">Correções do analista (${ct.length})</h3>${ct.length ? `<ul class="difl">${ct.slice(0, 120).map(c => `<li>${esc(B_().NOME_DOC[c.documento] || c.documento)}${c.item != null ? ', item ' + esc(c.item) : ''}, ${esc(B_().NOME[c.campo.replace(/^(cab|totais)\./, '')] || c.campo)}: ${esc(c.antes == null ? '(vazio)' : c.antes)} → ${esc(c.depois == null ? '(vazio)' : c.depois)}</li>`).join('')}</ul>` : `<p class="sm mut">${f.conferido ? 'Nenhuma: os pontos foram marcados como "o documento está assim".' : 'A conferência não foi concluída.'}</p>`}
+        ${f.nota ? `<p class="sm"><b>Nota:</b> ${esc(f.nota)}</p>` : ''}`,
+      botoes: [{ txt: 'Fechar' }]
+    });
+  }
+  function verDiferencas(b) {
+    const r = b.ultimo_teste, a = b.teste_anterior;
+    modal({
+      titulo: 'Último teste · ' + b.arquivo_nome, largo: true,
+      corpo: `<p>${esc(B_().resumoTeste(r))}${r && r.versao ? ` <span class="sm mut">(leitor ${esc(r.versao)}, ${dataHora(r.em)})</span>` : ''}</p>${a ? `<p class="sm mut">Versão anterior do leitor (${esc(a.versao || '—')}): ${esc(B_().resumoTeste(a))}</p>` : ''}
+        ${r && r.itens ? `<p class="sm">${Object.entries(r.itens).map(([t, n]) => `${esc(B_().NOME_DOC[t])}: ${n.esperado} itens conferidos, ${n.lido} lidos`).join(' · ')}</p>` : ''}
+        ${r && r.difs && r.difs.length ? `<ul class="difl">${r.difs.map(d => `<li>${esc(B_().descrever(d))}</li>`).join('')}${r.total > r.difs.length ? `<li class="mut">e mais ${r.total - r.difs.length}</li>` : ''}</ul>` : ''}
+        ${r && r.aviso ? `<p class="sm" style="color:var(--err)">Atenção: ${esc(r.aviso)}.</p>` : ''}
+        ${b.nota ? `<p class="sm"><b>Nota:</b> ${esc(b.nota)}</p>` : ''}`,
+      botoes: [{ txt: 'Fechar' }]
+    });
+  }
+  async function vBiblioteca() {
+    if (!EU || EU.papel !== 'master') { view().innerHTML = '<div class="card empty">Esta tela é só para usuários master.</div>'; return; }
+    const [fal, bib] = await Promise.all([
+      dados(sb.from('confere_falhas_leitura').select('*').order('criado_em', { ascending: false }).limit(500)),
+      dados(sb.from('confere_biblioteca').select('*').order('criado_em', { ascending: false }))
+    ]);
+    let filtro = 'aberta';
+    const resultado = b => { const s = SIT_BIB[sitBib(b)] || SIT_BIB.sem_teste; return `<span class="badge ${s[0]}">${s[1]}</span><div class="sm mut">${esc(B_().resumoTeste(b.ultimo_teste))}</div>`; };
+    const desenhar = () => {
+      const fl = fal.filter(f => !filtro || f.situacao === filtro);
+      const ruins = bib.filter(b => b.ativo && ['piorou', 'erro'].includes(sitBib(b))).length, desatualizados = bib.filter(b => b.ativo && b.ultimo_teste_versao !== VERSAO_LEITOR).length;
+      view().innerHTML = `<div class="top"><div><div class="eb">Configuração</div><h1 class="tt">Biblioteca de leitura</h1><div class="sub">Arquivos que o leitor errou e documentos com os valores certos. A cada versão nova do leitor, o Confere relê a biblioteca e compara com o que foi conferido.</div></div><div class="acts"><span class="sm mut">Versão do leitor: <b>${esc(VERSAO_LEITOR)}</b></span></div></div>
+        ${ruins ? `<div class="banner er"><div><div class="t">${ruins} documento(s) da biblioteca pioraram com o leitor atual</div><div class="d">A versão nova do leitor lê estes arquivos pior que a anterior. Peça a correção do leitor antes de seguir com documentos parecidos.</div></div></div>` : ''}
+        <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2 style="margin:0">Leituras com falha</h2><select class="in" id="bbFil" style="max-width:200px">${[['aberta', 'Em aberto'], ['na_biblioteca', 'Na biblioteca'], ['descartada', 'Descartadas'], ['', 'Todas']].map(([v, n]) => `<option value="${v}" ${filtro === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+        <p class="sm mut" style="margin:6px 0 12px">Guardadas quando a conferência da leitura abre com ${LIMITE_PONTOS_FALHA} pontos ou mais, quando o analista corrige item ou total de um PDF com texto, ou quando ele usa "Reportar erro de leitura".</p>
+        ${fl.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Data</th><th>Processo</th><th>Arquivo</th><th>Leitura</th><th>Motivo</th><th>Situação</th><th></th></tr></thead><tbody>${fl.map(f => `<tr><td>${dataHora(f.criado_em)}<div class="sm mut">${esc(nomeUsuario(f.criado_por))}</div></td><td>${f.processo_ref ? 'IP ' + esc(f.processo_ref) : '—'}${f.fase ? `<div class="sm mut">${esc(FASE_TITULO[f.fase] || f.fase)}</div>` : ''}</td><td>${esc(f.arquivo_nome)}</td><td>${esc(ORIGEM_LEITURA[f.origem] || f.origem || '—')}<div class="sm mut">leitor ${esc(f.versao_leitor || '—')}</div></td><td>${f.motivo === 'reportado' ? `<b>Reportado:</b> ${esc(f.relato || '')}` : `${f.pontos} ponto(s) para conferir`}${(f.correcoes || []).length ? `<div class="sm mut">${f.correcoes.length} correção(ões) do analista</div>` : ''}</td><td><span class="badge ${SIT_FALHA[f.situacao][0]}">${SIT_FALHA[f.situacao][1]}</span>${f.nota && f.situacao === 'descartada' ? `<div class="sm mut">${esc(f.nota)}</div>` : ''}</td><td style="white-space:nowrap"><button class="bt3" data-fver="${f.id}">ver</button> <button class="bt3" data-doc="${esc(f.storage_path)}" data-nome="${esc(f.arquivo_nome)}">baixar</button>${f.situacao === 'aberta' ? `${['pdf', 'planilha'].includes(f.origem) ? ` <button class="bt3" data-fbib="${f.id}">pôr na biblioteca</button>` : ''} <button class="bt3" data-fdesc="${f.id}">descartar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${filtro === 'aberta' ? 'Nenhuma leitura com falha em aberto.' : 'Nada aqui.'}</div>`}</div>
+        <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2 style="margin:0">Documentos da biblioteca</h2><div class="acts">${bib.some(b => b.ativo) ? `<button class="bt2" id="bbPac" title="Arquivo para testar o leitor antes de publicar uma mudança. Tem documentos do cliente: não compartilhe.">Baixar pacote para teste</button><button class="bt" id="bbRel">Reler todos agora</button>` : ''}</div></div>
+        <p class="sm mut" style="margin:6px 0 12px">${desatualizados ? `${desatualizados} documento(s) ainda não foram relidos com esta versão do leitor. ` : ''}Para incluir: "pôr na biblioteca" numa leitura com falha acima, ou no documento dentro do processo (lista de documentos da fase). Só entram PDF com texto e planilha.</p>
+        ${bib.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Arquivo</th><th>Documento</th><th>Itens conferidos</th><th>Último teste</th><th>Resultado</th><th></th></tr></thead><tbody>${bib.map(b => `<tr class="${b.ativo ? '' : 'inativo'}"><td>${esc(b.arquivo_nome)}${b.processo_ref ? `<div class="sm mut">IP ${esc(b.processo_ref)}</div>` : ''}${b.nota ? `<div class="sm mut">${esc(b.nota)}</div>` : ''}</td><td>${esc(TIPOS[b.tipo] || b.tipo)}<div class="sm mut">${esc(ORIGEM_LEITURA[b.origem] || b.origem)}</div></td><td>${B_().DOCS.filter(t => b.esperado[t]).map(t => `${esc(B_().NOME_DOC[t])}: ${b.esperado[t].itens.length}`).join('<br>')}</td><td>${b.ultimo_teste_em ? dataHora(b.ultimo_teste_em) : '—'}<div class="sm mut">leitor ${esc(b.ultimo_teste_versao || '—')}</div></td><td>${b.ativo ? resultado(b) : '<span class="sm mut">desativado</span>'}</td><td style="white-space:nowrap"><button class="bt3" data-bver="${b.id}">ver</button> <button class="bt3" data-doc="${esc(b.storage_path)}" data-nome="${esc(b.arquivo_nome)}">baixar</button> <button class="bt3" data-batv="${b.id}">${b.ativo ? 'desativar' : 'reativar'}</button> <button class="bt3" data-bexc="${b.id}" style="color:var(--err)">excluir</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">A biblioteca ainda está vazia.</div>'}</div>`;
+      $('#bbFil').onchange = e => { filtro = e.target.value; desenhar(); };
+      const bRel = $('#bbRel');
+      if (bRel) bRel.onclick = async () => {
+        const m = modal({ titulo: 'Relendo a biblioteca', corpo: '<p class="sm" id="bbRp">Preparando…</p>', botoes: [] });
+        try {
+          const res = await relerBiblioteca(bib.filter(b => b.ativo), t => { const e = $('#bbRp', m.el); if (e) e.textContent = t; });
+          m.fechar();
+          const dif = res.filter(r => r.r.total || r.r.erro).length;
+          toast(dif ? `Releitura concluída: ${dif} de ${res.length} documento(s) ainda saem diferentes do conferido.` : `Releitura concluída: os ${res.length} documento(s) saem iguais ao conferido.`, !!res.filter(r => ['piorou', 'erro'].includes(r.sit)).length);
+          contadores(); desenhar();
+        } catch (e) { m.fechar(); toast(erroMsg(e), true); }
+      };
+      const bPac = $('#bbPac');
+      if (bPac) bPac.onclick = async () => {
+        const m = modal({ titulo: 'Pacote para teste', corpo: '<p class="sm" id="bbPp">Preparando…</p>', botoes: [] });
+        try { await baixarPacote(bib, t => { const e = $('#bbPp', m.el); if (e) e.textContent = t; }); m.fechar(); toast('Pacote baixado. Ele tem documentos do cliente: guarde só no computador da Ágil.'); } catch (e) { m.fechar(); toast(erroMsg(e), true); }
+      };
+    };
+    view().onclick = e => {
+      const d = e.target.closest('[data-doc]'); if (d) return baixarArquivo(d.dataset.doc, d.dataset.nome);
+      const fv = e.target.closest('[data-fver]'); if (fv) return verFalha(fal.find(f => f.id === fv.dataset.fver));
+      const bv = e.target.closest('[data-bver]'); if (bv) return verDiferencas(bib.find(b => b.id === bv.dataset.bver));
+      const fb = e.target.closest('[data-fbib]');
+      if (fb) { const f = fal.find(x => x.id === fb.dataset.fbib); const tipo = f.conferido ? B_().tipoDe(f.conferido) : null; return porNaBiblioteca({ arquivo_nome: f.arquivo_nome, storage_path: f.storage_path, tipo: tipo === 'packing' ? 'packing' : 'invoice', processo_ref: f.processo_ref, falha: f }, () => rota()); }
+      const fd = e.target.closest('[data-fdesc]');
+      if (fd) return modal({ titulo: 'Descartar leitura com falha', corpo: `<p class="sm">Use quando não era erro do leitor (por exemplo, o próprio documento tem as contas erradas). O registro e o arquivo continuam guardados.</p><label class="f">Motivo</label><textarea class="in" id="fdN" placeholder="Ex.: a invoice veio com os totais errados; o exportador reenviou"></textarea>`, botoes: [{ txt: 'Cancelar' }, { txt: 'Descartar', cls: 'bt', acao: async f => { const n = $('#fdN', f).value.trim(); await dados(sb.from('confere_falhas_leitura').update({ situacao: 'descartada', nota: n || null, tratado_por: EU.email, tratado_em: new Date().toISOString() }).eq('id', fd.dataset.fdesc)); Object.assign(fal.find(x => x.id === fd.dataset.fdesc), { situacao: 'descartada', nota: n || null }); toast('Leitura descartada.'); contadores(); desenhar(); } }] });
+      const ba = e.target.closest('[data-batv]');
+      if (ba) { const b = bib.find(x => x.id === ba.dataset.batv); return dados(sb.from('confere_biblioteca').update({ ativo: !b.ativo, atualizado_por: EU.email, atualizado_em: new Date().toISOString() }).eq('id', b.id)).then(() => { b.ativo = !b.ativo; toast(b.ativo ? 'Documento reativado: entra na próxima releitura.' : 'Documento desativado: fica fora das releituras.'); contadores(); desenhar(); }).catch(er => toast(erroMsg(er), true)); }
+      const bx = e.target.closest('[data-bexc]');
+      if (bx) { const b = bib.find(x => x.id === bx.dataset.bexc); return modal({ titulo: 'Excluir da biblioteca', corpo: `<p>Isto tira <b>${esc(b.arquivo_nome)}</b> da biblioteca e apaga a cópia do arquivo e os valores conferidos. Não tem como desfazer. Se quiser só deixar de testar, use "desativar".</p>`, botoes: [{ txt: 'Cancelar' }, { txt: 'Excluir', cls: 'bt er', acao: async () => { await dados(sb.from('confere_biblioteca').delete().eq('id', b.id)); await sb.storage.from('confere').remove([b.storage_path]); bib.splice(bib.indexOf(b), 1); toast('Documento excluído da biblioteca.'); contadores(); desenhar(); } }] }); }
+    };
     desenhar();
   }
 

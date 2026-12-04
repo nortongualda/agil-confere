@@ -7,12 +7,12 @@
   const sb = window.supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'agil-confere-auth' } });
   window.AGIL_SB = sb;
   const SEM_CI = '(sem código interno)';
-  const FASES = { pre_alerta: 'Pré-alerta', pre_registro: 'Pré-registro', flexus: 'Double Check Flexus', nf_entrada: 'NF de entrada', invoice_catalogo: 'Extra · Descrições' };
+  const FASES = { pre_alerta: 'Pré-alerta', pre_registro: 'Pré-registro', flexus: 'Double Check Flexus', pos_registro: 'Pós-registro', nf_entrada: 'NF de entrada', invoice_catalogo: 'Extra · Descrições' };
   // número de cada fase (a de descrições, invoice x catálogo, é extra) e nome curto para as abas
-  const FASE_NUM = { pre_alerta: 'Fase 1', pre_registro: 'Fase 2', flexus: 'Fase 3', nf_entrada: 'Fase 4', invoice_catalogo: 'Fase Extra' };
+  const FASE_NUM = { pre_alerta: 'Fase 1', pre_registro: 'Fase 2', flexus: 'Fase 3', pos_registro: 'Fase 4', nf_entrada: 'Fase 5', invoice_catalogo: 'Fase Extra' };
   const FASE_CURTA = Object.assign({}, FASES, { invoice_catalogo: 'Descrições' });
   const FASE_TITULO = Object.fromEntries(Object.keys(FASES).map(k => [k, FASE_NUM[k] + ' · ' + FASE_CURTA[k]]));
-  const TIPOS = { invoice_packing: 'Invoice + Packing List', invoice: 'Invoice', packing: 'Packing List', bl: 'Draft HBL', txt: 'TXT (TOTVS)', relatorio: 'Relatório de itens', diferimento: 'Planilha de diferimento de ICMS', ce: 'CE Mercante', outro: 'Outro', txt_nf: 'TXT da NF de entrada', txt_nf_corrigido: 'TXT da NF corrigido', duimp: 'Extrato da DUIMP', espelho_nf: 'Espelho da NF', flexus: 'Itens da DUIMP (Flexus)' };
+  const TIPOS = { invoice_packing: 'Invoice + Packing List', invoice: 'Invoice', packing: 'Packing List', bl: 'Draft HBL', txt: 'TXT (TOTVS)', relatorio: 'Relatório de itens', diferimento: 'Planilha de diferimento de ICMS', ce: 'CE Mercante', outro: 'Outro', txt_nf: 'TXT da NF de entrada', txt_nf_corrigido: 'TXT da NF corrigido', duimp: 'Extrato da DUIMP', espelho_nf: 'Espelho da NF', flexus: 'Itens da DUIMP (Flexus)', resolucao: 'Resolução de matéria-prima' };
   const SEV_NOME = { bloqueante: 'Bloqueante', alerta: 'Alerta', info: 'Informativo' };
   const DOCS_ACAO = ['Invoice', 'Packing List', 'HBL', 'CE Mercante', 'TXT', 'Relatório de itens', 'Catálogo de Produtos', 'Outro'];
   let EU = null, IMP = null, CAT = null, FAB = null, REGRAS_DB = null, ACESSO = [];
@@ -238,6 +238,7 @@
       else if (h.startsWith('p-')) await vProcesso(h.slice(2, 38), (/~([a-z_]+)/.exec(h) || [])[1]);
       else if (h.startsWith('a-')) await vAnalise(h.slice(2));
       else if (h.startsWith('nf-')) await vNF(h.slice(3, 39));
+      else if (h.startsWith('pos-')) await vPos(h.slice(4, 40));
       else if (h.startsWith('nova')) await vNova(h.includes('-') ? h.split('-').slice(1).join('-') : null);
       else if (h === 'ocorrencias') await vOcorrencias();
       else if (h === 'alertas') await vAlertas();
@@ -305,13 +306,13 @@
     ]);
     const ult3 = anals.find(a => a.fase === 'pre_registro');
     const pronto = ult3 && ult3.decisao === 'seguir' && !ocs.some(o => o.severidade === 'bloqueante');
-    const ORDEM = ['pre_alerta', 'pre_registro', 'flexus', 'nf_entrada', 'invoice_catalogo'];
-    const DESC = { pre_alerta: 'Invoice, packing list e BL recebidos do cliente.', invoice_catalogo: 'Invoice contra o Catálogo de Produtos: NCM, descrição e fabricante de cada item.', pre_registro: 'TXT do TOTVS, invoice e/ou packing list finais e planilha de validação do diferimento de ICMS.', flexus: 'Itens da DUIMP no Flexus contra o Catálogo de Produtos vigente: produto e versão mais nova e NCM. Conferência interna.', nf_entrada: 'TXT da NF de entrada gerado pelo nosso sistema, contra a DUIMP, a invoice e o espelho da NF. Gera o TXT corrigido.' };
-    const ANEXOS = { pre_alerta: 'invoice, packing list e BL', invoice_catalogo: 'a invoice (em português)', pre_registro: 'TXT do TOTVS, invoice e/ou packing list finais e planilha de diferimento', flexus: 'o arquivo de itens da DUIMP exportado do Flexus (CSV ou Excel)', nf_entrada: 'TXT da NF, extrato da DUIMP, espelho da NF e invoice' };
+    const ORDEM = ['pre_alerta', 'pre_registro', 'flexus', 'pos_registro', 'nf_entrada', 'invoice_catalogo'];
+    const DESC = { pre_alerta: 'Invoice, packing list e BL recebidos do cliente.', invoice_catalogo: 'Invoice contra o Catálogo de Produtos: NCM, descrição e fabricante de cada item.', pre_registro: 'TXT do TOTVS, invoice e/ou packing list finais e planilha de validação do diferimento de ICMS.', flexus: 'Itens da DUIMP no Flexus contra o Catálogo de Produtos vigente: produto e versão mais nova e NCM. Conferência interna.', pos_registro: 'Resolução de matéria-prima contra a DUIMP registrada, o relatório de itens e a planilha de validação do ICMS. Gera o draft da resolução para o cliente. Conferência interna.', nf_entrada: 'TXT da NF de entrada gerado pelo nosso sistema, contra a DUIMP, a invoice e o espelho da NF. Gera o TXT corrigido.' };
+    const ANEXOS = { pre_alerta: 'invoice, packing list e BL', invoice_catalogo: 'a invoice (em português)', pre_registro: 'TXT do TOTVS, invoice e/ou packing list finais e planilha de diferimento', flexus: 'o arquivo de itens da DUIMP exportado do Flexus (CSV ou Excel)', pos_registro: 'relatório de itens, extrato da DUIMP, planilha de validação do ICMS e a resolução do cliente', nf_entrada: 'TXT da NF, extrato da DUIMP, espelho da NF e invoice' };
     const porFase = Object.fromEntries(ORDEM.map(fz => [fz, anals.filter(a => a.fase === fz)]));
     let fase = ORDEM.includes(faseQ) || faseQ === 'cadastro' ? faseQ : (anals[0] ? anals[0].fase : 'pre_alerta');
     let cadN = null; // itens não publicados: contagem para a aba (null enquanto calcula)
-    const decisaoTxt = a => a.fase === 'nf_entrada' ? '<span class="sm mut">interno</span>' : a.decisao ? (a.decisao === 'seguir' ? '<span class="badge sev-ok">Seguir</span>' : '<span class="badge sev-bloqueante">Não seguir</span>') : '<span class="sm mut">pendente</span>';
+    const decisaoTxt = a => a.fase === 'nf_entrada' || a.fase === 'pos_registro' ? '<span class="sm mut">interno</span>' : a.decisao ? (a.decisao === 'seguir' ? '<span class="badge sev-ok">Seguir</span>' : '<span class="badge sev-bloqueante">Não seguir</span>') : '<span class="sm mut">pendente</span>';
     const docsDaFase = fz => {
       const ids = new Map();
       porFase[fz].forEach(a => (a.documentos || []).forEach(d => { if (!ids.has(d.id)) ids.set(d.id, []); ids.get(d.id).push(a.numero); }));
@@ -329,7 +330,7 @@
         <div class="acts" style="margin-top:12px">${u ? `<button class="bt" data-rean="${fz}" title="Usa os documentos da última ${nf ? 'validação' : 'análise'}, com o catálogo e as regras de hoje">Rodar de novo com os mesmos documentos</button>` : ''}${novos}</div>
         <p class="sm mut" style="margin-top:8px">${u ? 'Em "Anexar novos documentos e rodar" você decide, quadro a quadro, se reaproveita o documento anterior ou envia outro.' : `Documentos desta fase: ${ANEXOS[fz]}.`}</p></div>
         <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2 style="margin:0">Documentos desta fase</h2><button class="bt2" data-novos="${fz}">+ Anexar documentos</button></div><div style="height:12px"></div>${dl.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Tipo</th><th>Arquivo</th><th>Enviado por</th><th>Data</th><th>Usado em</th><th></th></tr></thead><tbody>${dl.map(linhaDoc).join('')}</tbody></table></div>` : `<div class="empty">Nenhum documento nesta fase. Use "+ Anexar documentos" para enviar ${ANEXOS[fz]}.</div>`}</div>
-        <div class="card"><h2>Histórico de ${nf ? 'validações' : 'análises'} desta fase</h2>${l.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nº</th><th>Data</th><th>Analista</th><th>Resultado</th><th>Decisão</th><th>${nf || fz === 'flexus' ? '' : 'PDF para o cliente'}</th></tr></thead><tbody>${l.map(a => `<tr class="cl" data-a="${a.id}"><td><b>${a.numero}</b></td><td>${dataHora(a.criado_em)}</td><td>${esc(a.analista_nome)}</td><td>${chipsResumo(a.resumo)}</td><td>${decisaoTxt(a)}</td><td style="white-space:nowrap">${nf || fz === 'flexus' ? (fz === 'flexus' ? '<span class="sm mut">interno</span>' : '') : `<button class="bt3" data-gpdf="${a.id}" title="Montar o PDF para o cliente">${a.pdf_path ? 'refazer' : 'gerar'}</button>${a.pdf_path ? ` <button class="bt3" data-pdf="${esc(a.pdf_path)}">baixar</button>` : ''}`}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">Nenhuma ${nf ? 'validação' : 'análise'} nesta fase.</div>`}</div>`;
+        <div class="card"><h2>Histórico de ${nf ? 'validações' : 'análises'} desta fase</h2>${l.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nº</th><th>Data</th><th>Analista</th><th>Resultado</th><th>Decisão</th><th>${nf || fz === 'flexus' || fz === 'pos_registro' ? '' : 'PDF para o cliente'}</th></tr></thead><tbody>${l.map(a => `<tr class="cl" data-a="${a.id}"><td><b>${a.numero}</b></td><td>${dataHora(a.criado_em)}</td><td>${esc(a.analista_nome)}</td><td>${chipsResumo(a.resumo)}</td><td>${decisaoTxt(a)}</td><td style="white-space:nowrap">${nf || fz === 'flexus' || fz === 'pos_registro' ? (fz !== 'nf_entrada' ? '<span class="sm mut">interno</span>' : '') : `<button class="bt3" data-gpdf="${a.id}" title="Montar o PDF para o cliente">${a.pdf_path ? 'refazer' : 'gerar'}</button>${a.pdf_path ? ` <button class="bt3" data-pdf="${esc(a.pdf_path)}">baixar</button>` : ''}`}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">Nenhuma ${nf ? 'validação' : 'análise'} nesta fase.</div>`}</div>`;
     };
     const cadAba = () => `<button class="fz cad${fase === 'cadastro' ? ' on' : ''}" data-fase="cadastro"><span class="fzn">Catálogo</span><b>Itens não publicados</b><span class="fzs">${cadN == null ? '<span class="sm mut">verificando…</span>' : cadN.erro || cadN.semCatalogo ? '<span class="sm mut">—</span>' : cadN.ativos ? `<span class="badge sev-alerta">${cadN.ativos} item(ns)</span>` : '<span class="badge sev-ok">nenhum</span>'}</span><span class="sm mut">${cadN && cadN.validados ? cadN.validados + ' validado(s)' : ''}</span></button>`;
     const contarCad = n => { if (!location.hash.includes(p.id)) return; cadN = n; const b = $('#fases [data-fase="cadastro"]'); if (b) b.outerHTML = cadAba(); };
@@ -351,7 +352,7 @@
       const m = modal({ titulo: 'Reanalisando', corpo: '<p class="sm" id="rePr">Preparando…</p>', botoes: [] });
       try {
         let an = null;
-        for (const fz of fases) an = fz === 'nf_entrada' ? await reanalisarNF(p, t => { const e = $('#rePr', m.el); if (e && t) e.textContent = t; }) : await reanalisar(p, fz, t => { const e = $('#rePr', m.el); if (e && t) e.textContent = `${FASES[fz]}: ${t}`; });
+        for (const fz of fases) an = fz === 'nf_entrada' ? await reanalisarNF(p, t => { const e = $('#rePr', m.el); if (e && t) e.textContent = t; }) : fz === 'pos_registro' ? await reanalisarPos(p, t => { const e = $('#rePr', m.el); if (e && t) e.textContent = t; }) : await reanalisar(p, fz, t => { const e = $('#rePr', m.el); if (e && t) e.textContent = `${FASES[fz]}: ${t}`; });
         m.fechar(); toast(fases.length > 1 ? 'As duas fases foram reanalisadas.' : 'Reanálise concluída.'); contadores();
         location.hash = fases.length > 1 ? 'p-' + p.id + '-' + Date.now() : 'a-' + an.id;
       } catch (e) { m.fechar(); toast(erroMsg(e), true); }
@@ -373,7 +374,7 @@
       const rs1 = e.target.closest('[data-res]'); if (rs1) return resolverAlertas([rs1.dataset.res]);
       if (e.target.closest('[data-res-todos]')) return resolverAlertas(als.filter(a => a.status === 'aberto').map(a => a.id));
       const fb = e.target.closest('[data-fase]'); if (fb) return trocarFase(fb.dataset.fase);
-      const nv = e.target.closest('[data-novos]'); if (nv) { location.hash = nv.dataset.novos === 'nf_entrada' ? 'nf-' + p.id : 'nova-' + p.id + '~' + nv.dataset.novos; return; }
+      const nv = e.target.closest('[data-novos]'); if (nv) { location.hash = nv.dataset.novos === 'nf_entrada' ? 'nf-' + p.id : nv.dataset.novos === 'pos_registro' ? 'pos-' + p.id : 'nova-' + p.id + '~' + nv.dataset.novos; return; }
       const ab = e.target.closest('[data-abrir]'); if (ab) { location.hash = 'a-' + ab.dataset.abrir; return; }
       const ra = e.target.closest('[data-rean]'); if (ra) return rean([ra.dataset.rean]);
       const pdf = e.target.closest('[data-pdf]'); if (pdf) { e.stopPropagation(); return baixarArquivo(pdf.dataset.pdf, pdf.dataset.pdf.split('/').pop()); }
@@ -1335,7 +1336,7 @@
       salvar(ctl.dataset.oc, { decisao: nova });
     });
   }
-  /* ---------------- Fase 4 · NF de entrada: validador do TXT para o TOTVS ---------------- */
+  /* ---------------- Fase 5 · NF de entrada: validador do TXT para o TOTVS ---------------- */
   const NF = () => C.txtnf;
   // documentos anteriores da fase 4 (última validação) e invoice já lida no processo, para reaproveitar
   async function anterioresNF(p) {
@@ -1490,6 +1491,215 @@
       } catch (e) { prog(''); toast(erroMsg(e), true); }
       finally { bt.disabled = false; }
     };
+  }
+
+  /* ---------------- Fase 4 · Pós-registro: resolução de matéria-prima ---------------- */
+  // Depois do registro: o cliente monta a resolução de matéria-prima a partir do relatório de itens e a Ágil anexa
+  // na homologação da NF. O Confere gera o draft (itens de insumo da DUIMP) e confere a resolução devolvida.
+  const RSL = () => C.resolucao;
+  const COLS_DOC = 'id,tipo,arquivo_nome,arquivo_hash,enviado_em,enviado_por,storage_path,extraido';
+  const SL_POS = [
+    ['relatorio', 'Relatório de itens', 'Planilha do Sigraweb depois do registro: item da DUIMP, NCM, código e descrição. Define a sequência do draft.', '.xlsx,.xls,.xlsm'],
+    ['duimp', 'Extrato da DUIMP', 'PDF do extrato baixado do Portal Único (com texto, não escaneado). É a referência oficial da numeração e da aplicação de cada item.', '.pdf'],
+    ['diferimento', 'Planilha de validação do ICMS', 'A mesma da Fase 2, com a finalidade de cada item. Reaproveite a do processo ou envie a versão nova do cliente.', '.xlsx,.xls,.xlsm'],
+    ['resolucao', 'Resolução de matéria-prima', 'PDF (com texto) ou Excel devolvido pelo cliente. Sem a resolução, o Confere gera só o draft para enviar ao cliente.', '.pdf,.xlsx,.xls,.xlsm']
+  ];
+  const extraidoDe = (k, doc) => doc && doc.extraido ? doc.extraido[k] || null : null;
+  // documentos da última conferência; extrato e planilha de ICMS também de outras fases do processo
+  async function anterioresPos(p, soDaFase) {
+    const [ult] = await dados(sb.from('confere_analises').select('id,documentos').eq('processo_id', p.id).eq('fase', 'pos_registro').order('criado_em', { ascending: false }).limit(1));
+    const ids = ult ? (ult.documentos || []).map(d => d.id) : [];
+    const usados = ids.length ? await dados(sb.from('confere_documentos').select(COLS_DOC).in('id', ids)) : [];
+    const ant = {};
+    SL_POS.forEach(([k]) => { ant[k] = usados.find(d => d.tipo === k && extraidoDe(k, d)) || null; });
+    if (!soDaFase) {
+      for (const k of ['duimp', 'diferimento']) {
+        if (ant[k]) continue;
+        const l = await dados(sb.from('confere_documentos').select(COLS_DOC).eq('processo_id', p.id).eq('tipo', k).order('enviado_em', { ascending: false }).limit(3));
+        ant[k] = l.find(d => extraidoDe(k, d)) || null;
+      }
+    }
+    return ant;
+  }
+  // extrato guardado antes desta fase (sem a aplicação de cada item): lido de novo do arquivo
+  async function duimpCompleta(doc) {
+    const d = extraidoDe('duimp', doc);
+    if (d && d.itens && d.itens.length && d.itens.every(i => 'aplicacao' in i)) return d;
+    const { data, error } = await sb.storage.from('confere').download(doc.storage_path);
+    if (error) throw error;
+    const L = await window.ConfereLeitor.textoLayout(await data.arrayBuffer());
+    return NF().lerDuimpTexto(L.texto);
+  }
+  async function lerDocPos(k, f) {
+    const buf = await f.arrayBuffer(), hash = await hashArquivo(buf), base = { file: f, buf, hash, nome: f.name };
+    const pdf = /\.pdf$/i.test(f.name), xls = /\.(xlsx|xlsm|xls)$/i.test(f.name);
+    if (k === 'duimp') {
+      if (!pdf) return Object.assign(base, { erro: 'Envie o PDF do extrato da DUIMP.' });
+      const L = await window.ConfereLeitor.textoLayout(buf);
+      if (L.caracteres < 50) return Object.assign(base, { erro: 'PDF sem texto (escaneado). Baixe o extrato no Portal Único, sem imprimir e escanear.' });
+      const d = NF().lerDuimpTexto(L.texto);
+      if (!d.numero) return Object.assign(base, { erro: 'Não reconheci este PDF como extrato da DUIMP.' });
+      return Object.assign(base, { tipo: 'duimp', v: d, avisos: d.avisos });
+    }
+    if (k === 'resolucao' && pdf) {
+      const L = await window.ConfereLeitor.textoLayout(buf);
+      if (L.caracteres < 50) return Object.assign(base, { erro: 'PDF sem texto (escaneado). Peça ao cliente o PDF gerado direto do Excel, ou a própria planilha.' });
+      const r = RSL().lerResolucaoTexto(L.texto);
+      if (!r.itens.length) return Object.assign(base, { erro: 'Não reconheci a tabela de itens da resolução (procuro o número do item e a NCM em cada linha).' });
+      return Object.assign(base, { tipo: 'resolucao', v: r, avisos: r.avisos });
+    }
+    if (!xls) return Object.assign(base, { erro: k === 'resolucao' ? 'Envie o PDF ou a planilha da resolução.' : 'Envie a planilha (.xlsx).' });
+    const abas = C.lerPastaTrabalho(XLSX, buf);
+    if (k === 'relatorio') { const r = C.lerRelatorio(abas); if (!r.itens.length) return Object.assign(base, { erro: 'Não reconheci esta planilha como relatório de itens (procuro as colunas ITEM, NCM, CÓD. PRINCIPAL e QUANTIDADE).' }); if (r.colunas && r.colunas.item == null) return Object.assign(base, { erro: 'O relatório de itens não tem a coluna ITEM (número do item da DUIMP).' }); return Object.assign(base, { tipo: 'relatorio', v: r, avisos: r.avisos }); }
+    if (k === 'diferimento') { const d = C.lerDiferimento(abas); if (!d || !d.itens.length) return Object.assign(base, { erro: 'Não reconheci esta planilha como validação do ICMS (procuro as colunas CÓDIGO, NCM e DIFERIMENTO).' }); return Object.assign(base, { tipo: 'diferimento', v: d }); }
+    const r = RSL().lerResolucaoPlanilha(abas);
+    if (!r || !r.itens.length) return Object.assign(base, { erro: 'Não reconheci a tabela da resolução nesta planilha (procuro as colunas ITEM, NCM e DESCRIÇÃO).' });
+    return Object.assign(base, { tipo: 'resolucao', v: r, avisos: r.avisos });
+  }
+  // grava a conferência: E tem, por quadro, um arquivo novo (file + v) ou um documento anterior (doc)
+  async function gravarPos(p, E, prog) {
+    prog('Preparando…');
+    await Promise.all([carregarCatalogo(), carregarRegras()]);
+    const val = {};
+    for (const k of ['relatorio', 'diferimento', 'resolucao']) val[k] = E[k] ? (E[k].v || extraidoDe(k, E[k].doc)) : null;
+    if (E.duimp) { if (E.duimp.v) val.duimp = E.duimp.v; else { prog('Lendo o extrato da DUIMP guardado…'); val.duimp = await duimpCompleta(E.duimp.doc); } }
+    if (!val.duimp && !val.relatorio) throw new Error('Envie o extrato da DUIMP ou o relatório de itens: é deles que vem a numeração dos itens.');
+    if (!val.diferimento) throw new Error('Envie a planilha de validação do ICMS (ou rode a Fase 2): é ela que diz quais itens são insumo.');
+    const refRel = val.relatorio && val.relatorio.cab && val.relatorio.cab.refCliente;
+    if (refRel && U.alnum(refRel) && U.alnum(p.ref_cliente) && U.alnum(refRel) !== U.alnum(p.ref_cliente)) throw new Error(`Este relatório de itens é do processo ${refRel} e você está no processo IP ${p.ref_cliente}.`);
+    prog('Conferindo…');
+    const regs = REGRAS_DB || [];
+    const resultado = RSL().conferir({ duimp: val.duimp, relatorio: val.relatorio, diferimento: val.diferimento, resolucao: val.resolucao, catalogo: CAT || null, processo: { refCliente: p.ref_cliente }, regras: { desligadas: regs.filter(r => !r.ativa).map(r => r.codigo), severidades: Object.fromEntries(regs.map(r => [r.codigo, r.severidade])) } });
+    // guarda o essencial de cada item (a descrição fica para o draft)
+    resultado.itens = resultado.itens.map(i => ({ item: i.item, ordem: i.ordem, codigo: i.codigo, ncm: i.ncm, aplicacao: i.aplicacao, finalidade: i.finalidade, situacao: i.situacao, noDraft: i.noDraft, naResolucao: i.naResolucao == null ? null : i.naResolucao, noRelatorio: i.noRelatorio, noExtrato: i.noExtrato, descricao: i.descricao }));
+    delete resultado.draft;
+    if (resultado.resolucao) resultado.resolucao.linhas = resultado.resolucao.linhas.map(l => ({ item: l.item, ncm: l.ncm, descricao: String(l.descricao || '').slice(0, 160), corresponde: l.corresponde || null }));
+    const usados = [];
+    let n = 0;
+    for (const [k] of SL_POS) {
+      const x = E[k];
+      if (!x) continue;
+      if (x.doc) { usados.push({ id: x.doc.id, tipo: x.doc.tipo, arquivo_nome: x.doc.arquivo_nome, hash: x.doc.arquivo_hash, storage_path: x.doc.storage_path, reaproveitado: true }); continue; }
+      prog(`Enviando arquivos (${++n})…`);
+      const caminho = `processos/${p.id}/${Date.now()}-${nomeSeguro(x.nome)}`;
+      const up = await sb.storage.from('confere').upload(caminho, x.file, { upsert: false, contentType: x.file.type || 'application/octet-stream' });
+      if (up.error) throw up.error;
+      const [d] = await dados(sb.from('confere_documentos').insert({ processo_id: p.id, tipo: k, arquivo_nome: x.nome, arquivo_hash: x.hash, tamanho: x.file.size, storage_path: caminho, extraido: { [k]: x.v } }).select('id,tipo,arquivo_nome,arquivo_hash,storage_path'));
+      usados.push({ id: d.id, tipo: d.tipo, arquivo_nome: d.arquivo_nome, hash: d.arquivo_hash, storage_path: d.storage_path });
+    }
+    prog('Gravando…');
+    const rs = resultado.resumo;
+    const [an] = await dados(sb.from('confere_analises').insert({ processo_id: p.id, fase: 'pos_registro', catalogo_versao_id: CAT ? CAT.meta.versaoId : null, documentos: usados, resultado, resumo: Object.assign({ bloqueantes: rs.erros, alertas: rs.alertas, infos: rs.infos }, rs) }).select('id'));
+    await dados(sb.from('confere_processos').update({ atualizado_em: new Date().toISOString() }).eq('id', p.id));
+    prog('');
+    return an;
+  }
+  // fase 4 de novo com os documentos da última conferência (regras de hoje)
+  async function reanalisarPos(p, passo) {
+    const ant = await anterioresPos(p, true);
+    if (!ant.duimp && !ant.relatorio) throw new Error('Ainda não há conferência da Fase 4 neste processo: use "Anexar documentos e rodar".');
+    const E = {};
+    SL_POS.forEach(([k]) => { if (ant[k]) E[k] = { doc: ant[k] }; });
+    return gravarPos(p, E, passo);
+  }
+  async function vPos(procId) {
+    const [p] = await dados(sb.from('confere_processos').select('*').eq('id', procId));
+    if (!p) { view().innerHTML = '<div class="card empty">Processo não encontrado.</div>'; return; }
+    const ant = await anterioresPos(p);
+    const S = {};
+    const usar = Object.fromEntries(SL_POS.map(([k]) => [k, !!ant[k]]));
+    view().innerHTML = `${voltarBtn('p-' + p.id + '~pos_registro')}<div class="top"><div><div class="eb">${FASE_TITULO.pos_registro}</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
+      <div class="sub">Resolução de matéria-prima: todo item de insumo da DUIMP (Industrialização, e insumo na planilha de validação do ICMS) precisa constar na resolução, com o número do item da DUIMP. Sem a resolução, o Confere gera o draft para enviar ao cliente.</div></div></div>
+      <div class="card"><h2>Documentos</h2><p class="cs">Em cada quadro, reaproveite o documento anterior ou envie outro (arraste ou use "Escolher arquivo"). Obrigatórios: o extrato da DUIMP ou o relatório de itens, e a planilha de validação do ICMS.</p><div class="drops" id="posDrops"></div>
+      <div class="acts" style="margin-top:14px"><button class="bt" id="bPosRun">Conferir</button><span class="sm mut" id="posProg"></span></div></div>`;
+    const resumo = k => {
+      const x = S[k], v = x.v;
+      if (k === 'duimp') { const ap = {}; v.itens.forEach(i => { if (i.aplicacao) ap[i.aplicacao] = (ap[i.aplicacao] || 0) + 1; }); return `<b>DUIMP ${esc(RSL().fmtDuimp(v.numero))}</b> versão ${esc(v.versao)} · ${v.itens.length} item(ns)${Object.keys(ap).length ? ' · ' + Object.entries(ap).map(([a, n]) => `${n} ${esc(a)}`).join(', ') : ''}`; }
+      if (k === 'relatorio') return `<b>Relatório ${esc(v.cab.refAgil || '')}</b> · ref. ${esc(v.cab.refCliente || '?')} · ${v.itens.length} linhas`;
+      if (k === 'diferimento') { const f = {}; v.itens.forEach(i => { const c = RSL().classePlanilha(i.finalidade) || 'sem finalidade'; f[c] = (f[c] || 0) + 1; }); return `<b>Planilha de validação do ICMS</b> · ${v.itens.length} códigos · ${Object.entries(f).map(([c, n]) => `${n} ${esc(RSL().NOME_CLASSE[c] || c)}`).join(', ')}`; }
+      if (k === 'resolucao') return `<b>Resolução</b> · ${v.itens.length} item(ns)${v.duimp ? ' · DUIMP ' + esc(RSL().fmtDuimp(v.duimp)) : ''}${v.refProcesso ? ' · ' + esc(v.refProcesso) : ''}`;
+      return '';
+    };
+    const desenhar = () => {
+      $('#posDrops').innerHTML = SL_POS.map(([k, t, h, ac]) => {
+        const x = S[k], a = ant[k];
+        let corpo = '';
+        if (x && x.erro) corpo = `<div class="file err">${esc(x.nome)}: ${esc(x.erro)}</div>`;
+        else if (x) corpo = `<div class="file">${esc(x.nome)}<br>${resumo(k)}${(x.avisos || []).slice(0, 3).map(a => `<div class="warn">${esc(a)}</div>`).join('')}<div><button class="bt3" data-poslimpa="${k}">remover</button></div></div>`;
+        else if (a) corpo = `<div class="file"><label><input type="checkbox" data-posant="${k}" ${usar[k] ? 'checked' : ''}> Reaproveitar <b>${esc(a.arquivo_nome)}</b></label><div class="sm mut">enviado em ${dataHora(a.enviado_em)} por ${esc(nomeUsuario(a.enviado_por))}</div></div>`;
+        return `<div class="drop" data-posslot="${k}"><h3>${esc(t)}</h3><div class="hint">${esc(h)}</div>${corpo}<div><label class="bt2" style="cursor:pointer">${a && !x ? 'Enviar outro arquivo' : 'Escolher arquivo'}<input type="file" hidden data-posin="${k}" accept="${ac}"></label></div></div>`;
+      }).join('');
+    };
+    const prog = t => { const e = $('#posProg'); if (e) e.textContent = t || ''; };
+    const atribuir = async (k, f) => {
+      prog('Lendo ' + f.name + '…');
+      try { S[k] = await lerDocPos(k, f); } catch (e) { S[k] = { nome: f.name, erro: 'Falha ao ler: ' + erroMsg(e) }; }
+      prog('');
+      desenhar();
+    };
+    const dr = $('#posDrops');
+    dr.addEventListener('dragover', e => { e.preventDefault(); const d = e.target.closest('.drop'); $$('.drop').forEach(x => x.classList.toggle('on', x === d)); });
+    dr.addEventListener('drop', e => { e.preventDefault(); $$('.drop').forEach(x => x.classList.remove('on')); const d = e.target.closest('.drop'); const f = e.dataTransfer.files[0]; if (d && f) atribuir(d.dataset.posslot, f); });
+    dr.addEventListener('change', e => { const i = e.target.closest('input[data-posin]'); if (i && i.files.length) { atribuir(i.dataset.posin, i.files[0]); i.value = ''; } const a = e.target.closest('input[data-posant]'); if (a) usar[a.dataset.posant] = a.checked; });
+    dr.addEventListener('click', e => { const l = e.target.closest('[data-poslimpa]'); if (l) { S[l.dataset.poslimpa] = null; desenhar(); } });
+    desenhar();
+    $('#bPosRun').onclick = async () => {
+      const bt = $('#bPosRun');
+      try {
+        bt.disabled = true;
+        const E = {};
+        SL_POS.forEach(([k]) => { const x = S[k]; if (x && !x.erro) E[k] = x; else if (!x && ant[k] && usar[k]) E[k] = { doc: ant[k] }; });
+        const an = await gravarPos(p, E, prog);
+        location.hash = 'a-' + an.id + '-nova';
+      } catch (e) { prog(''); toast(erroMsg(e), true); }
+      finally { bt.disabled = false; }
+    };
+  }
+
+  const GRUPOS_POS = [['resolucao', 'Resolução x DUIMP', 'Itens de insumo na resolução, itens que não deveriam estar nela, numeração conforme a DUIMP, NCM e cabeçalho.'], ['finalidade', 'Finalidade dos itens', 'Planilha de validação do ICMS x aplicação na DUIMP. Insumo é registrado como Industrialização.'], ['documentos', 'Relatório de itens x DUIMP', 'O relatório enviado ao cliente precisa ter a mesma numeração, código e NCM da DUIMP registrada.']];
+  const SIT_POS = { insumo: ['Insumo', 'sev-ok'], nao_insumo: ['Não é insumo', 'sev-info'], divergente: ['Divergente', 'sev-bloqueante'], sem_finalidade: ['Sem finalidade', 'sev-alerta'] };
+  async function baixarDraftResolucao(p, a) {
+    const r = a.resultado || {};
+    const linhas = (r.itens || []).filter(i => i.noDraft).map(i => [i.item, i.ncm, i.descricao]);
+    if (!linhas.length) { toast('Nenhum item de insumo para o draft.', true); return; }
+    const [imp] = await dados(sb.from('confere_importadores').select('id,nome,cnpj,modelo_resolucao').eq('id', p.importador_id || IMP.id));
+    const duimp = (r.duimp && r.duimp.numero) || p.duimp || '';
+    const blob = await ConferePlanilha.gerarResolucao({ modelo: (imp && imp.modelo_resolucao) || null, importador: imp || IMP, duimp: duimp ? RSL().fmtDuimp(duimp) : '', ref: p.ref_cliente, linhas, colunas: RSL().COLUNAS });
+    baixar(blob, `Draft_resolucao_IP_${nomeSeguro(p.ref_cliente)}.xlsx`);
+    if (!duimp) toast('Draft gerado sem o número da DUIMP: anexe o extrato da DUIMP e rode de novo para ele sair no cabeçalho.', true);
+  }
+  async function vAnalisePos(a, nova) {
+    const [p] = await dados(sb.from('confere_processos').select('*').eq('id', a.processo_id));
+    const r = a.resultado || {}, rs = r.resumo || {}, A = (r.achados || []).slice();
+    const docsTxt = (a.documentos || []).map(d => `${TIPOS[d.tipo] || d.tipo}: ${d.arquivo_nome}${d.reaproveitado ? ' (reaproveitado)' : ''}`).join(' · ');
+    const SEVN = { erro: ['bloqueante', 'Bloqueante'], alerta: ['alerta', 'Alerta'], info: ['info', 'Info'] };
+    const pesoSev = { erro: 0, alerta: 1, info: 2 };
+    A.sort((x, y) => pesoSev[x.sev] - pesoSev[y.sev] || x.regra.localeCompare(y.regra) || String(x.item).localeCompare(String(y.item)));
+    const linhaA = x => `<tr><td><span class="badge sev-${SEVN[x.sev][0]}">${SEVN[x.sev][1]}</span></td><td class="mono sm">${esc(x.item || '')}</td><td><span class="mono sm">${esc(x.regra)}</span> ${esc(x.titulo || x.campo)}</td><td class="sm">${esc(x.msg)}</td><td class="mono sm">${esc(x.encontrado == null ? '' : x.encontrado)}</td><td class="mono sm">${esc(x.esperado == null ? '' : x.esperado)}</td></tr>`;
+    const temRes = !!r.resolucao;
+    const errRes = A.filter(x => x.grupo === 'resolucao' && x.sev === 'erro').length, errOutros = (rs.erros || 0) - errRes;
+    const banner = !temRes
+      ? `<div class="banner" style="border-color:var(--ok)"><div><div class="t">Draft da resolução pronto: ${rs.noDraft || 0} item(ns) de insumo${r.duimp ? ' da DUIMP ' + esc(RSL().fmtDuimp(r.duimp.numero)) : ''}</div><div class="d">Baixe o draft e envie ao cliente junto com o relatório de itens. Quando a resolução voltar, use "Anexar novos documentos e rodar" para conferir.${rs.erros ? ` Antes, veja ${rs.erros} ponto(s) bloqueante(s) abaixo.` : ''}</div></div></div>`
+      : errRes ? `<div class="banner al"><div><div class="t">A resolução tem ${errRes} ponto(s) bloqueante(s): do jeito que está, não serve para a homologação da NF</div><div class="d">${[rs.faltando ? `${rs.faltando} insumo(s) fora da resolução` : '', rs.indevidos ? `${rs.indevidos} item(ns) que não são insumo` : '', rs.numeracao ? `${rs.numeracao} problema(s) de numeração` : ''].filter(Boolean).join(' · ') || 'Veja os pontos abaixo'}. Peça ao cliente a correção da resolução.${errOutros ? ` Há também ${errOutros} divergência(s) de finalidade entre a DUIMP e a planilha de ICMS.` : ''}</div></div></div>`
+        : errOutros ? `<div class="banner al"><div><div class="t">Resolução conferida (${rs.itensResolucao} item(ns), numeração conforme a DUIMP), com ${errOutros} divergência(s) de finalidade para resolver</div><div class="d">A planilha de validação do ICMS e a DUIMP não concordam sobre a finalidade de alguns itens. Confirme com o cliente se são insumo antes de homologar a NF.</div></div></div>`
+        : `<div class="banner" style="border-color:var(--ok)"><div><div class="t">Resolução conferida: ${rs.itensResolucao} item(ns), todos de insumo e com a numeração da DUIMP</div><div class="d">${rs.alertas ? `Há ${rs.alertas} alerta(s) para conferir abaixo.` : 'Nenhuma divergência com a DUIMP e a planilha de validação do ICMS.'}</div></div></div>`;
+    const it = r.itens || [];
+    const itensTb = it.length ? `<div class="card"><h2>Itens da DUIMP</h2><p class="cs">${rs.itensDuimp} item(ns) · ${rs.insumos} insumo(s) · ${rs.naoInsumos} não insumo(s)${rs.divergentes ? ` · ${rs.divergentes} com finalidade divergente` : ''}${rs.semFinalidade ? ` · ${rs.semFinalidade} sem finalidade na planilha` : ''} · ${rs.noDraft} no draft. Sequência do relatório de itens.</p><div class="tbw"><table class="tb"><thead><tr><th>Item</th><th>Código</th><th>NCM</th><th>Aplicação na DUIMP</th><th>Finalidade na planilha de ICMS</th><th>Situação</th><th>No draft</th>${temRes ? '<th>Na resolução</th>' : ''}</tr></thead><tbody>${it.map(i => { const [sn, sc] = SIT_POS[i.situacao] || [i.situacao, '']; return `<tr><td class="mono"><b>${esc(i.item)}</b></td><td class="mono">${esc(i.codigo || '—')}</td><td class="mono">${esc(U.fmtNcm(i.ncm) || '—')}</td><td>${esc(i.aplicacao || '—')}</td><td>${esc(i.finalidade || '—')}</td><td><span class="badge ${sc}">${esc(sn)}</span></td><td>${i.noDraft ? 'sim' : '<span class="mut">não</span>'}</td>${temRes ? `<td>${i.naResolucao ? (i.situacao === 'nao_insumo' ? '<b style="color:var(--err)">sim</b>' : 'sim') : (i.situacao === 'insumo' ? '<b style="color:var(--err)">não</b>' : '<span class="mut">não</span>')}</td>` : ''}</tr>`; }).join('')}</tbody></table></div></div>` : '';
+    view().innerHTML = `${voltarBtn('p-' + p.id + '~pos_registro')}<div class="top"><div><div class="eb">Conferência nº ${a.numero} · ${FASE_TITULO.pos_registro}</div><h1 class="tt">IP ${esc(p.ref_cliente)} <span>${esc(p.ref_agil || '')}</span></h1>
+      <div class="sub">${dataHora(a.criado_em)} · por <b>${esc(a.analista_nome)}</b>${r.duimp ? ' · DUIMP ' + esc(RSL().fmtDuimp(r.duimp.numero)) + ' versão ' + esc(r.duimp.versao || '') : ''} · conferência ${esc(r.versao || '')}<br>${esc(docsTxt)}</div></div>
+      <div class="acts"><button class="bt" id="bDraft">Baixar draft da resolução (${rs.noDraft || 0} itens)</button><button class="bt2" id="bPosTxt">Copiar texto</button><button class="bt2" onclick="location.hash='p-${p.id}~pos_registro'">Abrir processo</button><button class="bt2" onclick="location.hash='pos-${p.id}'">Anexar novos documentos e rodar</button></div></div>
+      ${banner}
+      ${GRUPOS_POS.map(([g, t, d]) => { const l = A.filter(x => x.grupo === g); if (g === 'resolucao' && !temRes) return `<div class="card"><h2>${esc(t)}</h2><p class="cs mut">Resolução ainda não anexada: o Confere conferiu a DUIMP e a planilha de ICMS e gerou o draft.</p></div>`; if (g === 'documentos' && !(r.duimp && r.relatorio) && !l.length) return ''; return `<div class="card"><h2>${esc(t)} ${l.length ? chipsResumo({ bloqueantes: l.filter(x => x.sev === 'erro').length, alertas: l.filter(x => x.sev === 'alerta').length, infos: l.filter(x => x.sev === 'info').length }) : '<span class="badge sev-ok">ok</span>'}</h2><p class="cs">${esc(d)}</p>${l.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nível</th><th>Item</th><th>Verificação</th><th>O que foi encontrado</th><th>Encontrado</th><th>Esperado</th></tr></thead><tbody>${l.map(linhaA).join('')}</tbody></table></div>` : ''}</div>`; }).join('')}
+      ${itensTb}`;
+    view().onclick = e => { const b = e.target.closest('[data-doc]'); if (b) baixarArquivo(b.dataset.doc, b.dataset.nome); };
+    const texto = () => {
+      const L = [`Resolução de matéria-prima · IP ${p.ref_cliente}${p.ref_agil ? ' · ' + p.ref_agil : ''}${r.duimp ? ' · DUIMP ' + RSL().fmtDuimp(r.duimp.numero) : ''}`, ''];
+      GRUPOS_POS.forEach(([g, t]) => { const l = A.filter(x => x.grupo === g && x.sev !== 'info'); if (l.length) { L.push(t + ':'); l.forEach(x => L.push('- ' + x.msg)); L.push(''); } });
+      if (L.length === 2) L.push(temRes ? 'Resolução sem divergências.' : `Draft com ${rs.noDraft} item(ns) de insumo.`);
+      return L.join('\n');
+    };
+    $('#bPosTxt').onclick = () => copiar(texto());
+    $('#bDraft').onclick = async () => { const bt = $('#bDraft'); bt.disabled = true; try { await baixarDraftResolucao(p, a); } catch (er) { toast(erroMsg(er), true); } finally { bt.disabled = false; } };
   }
 
   const GRUPOS_NF = [['layout', 'Layout do TOTVS', 'Estrutura do arquivo: posições, casas decimais, campos fixos e obrigatórios. Erro aqui faz o TOTVS rejeitar o registro ou ler o valor errado.'], ['contas', 'Contas do TXT', 'Capa igual à soma dos itens e contas de cada item (II, IPI, PIS, COFINS, base e valor do ICMS).'], ['duimp', 'TXT x DUIMP', 'Número e data da DUIMP, itens, NCM, quantidade, peso, valor unitário e totais do registro.'], ['invoice', 'TXT x Invoice', 'Itens, quantidades, valores unitários, número da invoice e totais.'], ['espelho', 'Espelho da NF x TXT', 'O espelho tem de mostrar o mesmo que o TXT leva ao TOTVS. Divergência aqui pede correção no espelho.']];
@@ -1713,6 +1923,7 @@
     const [a] = await dados(sb.from('confere_analises').select('*').eq('id', id));
     if (!a) { view().innerHTML = '<div class="card empty">Análise não encontrada.</div>'; return; }
     if (a.fase === 'nf_entrada') return vAnaliseNF(a, nova);
+    if (a.fase === 'pos_registro') return vAnalisePos(a, nova);
     const [[p], ocs] = await Promise.all([dados(sb.from('confere_processos').select('*').eq('id', a.processo_id)), todos(() => sb.from('confere_ocorrencias').select('*').eq('analise_id', id).order('criado_em'))]);
     const r = a.resultado || {}, rs = a.resumo || {};
     const docsTxt = (a.documentos || []).map(d => `${TIPOS[d.tipo] || d.tipo}: ${d.arquivo_nome}${d.reaproveitado ? ' (reaproveitado)' : ''}`).join(' · ');
@@ -2233,7 +2444,8 @@
   async function vRegras() {
     const regs = await carregarRegras(true);
     const master = EU.papel === 'master';
-    const porDoc = R.SECOES.map(([k, t]) => [t, regs.filter(r => r.documento === k)]).filter(g => g[1].length);
+    // a resolução de matéria-prima (Fase 4) tem validador próprio e não entra nas seções do PDF do cliente
+    const porDoc = [...R.SECOES, ['resolucao', 'RESOLUÇÃO DE MATÉRIA-PRIMA (FASE 4)']].map(([k, t]) => [t, regs.filter(r => r.documento === k)]).filter(g => g[1].length);
     view().innerHTML = `<div class="top"><div><div class="eb">Configuração</div><h1 class="tt">Matriz de <span>regras</span></h1><div class="sub">A leitura extrai os dados; a regra decide. ${master ? 'Como master, você pode desligar uma regra ou mudar a severidade padrão.' : 'Somente usuários master alteram as regras.'} Regras “internas” não vão para o parecer do cliente por padrão.</div></div></div>
       ${porDoc.map(([t, l]) => `<div class="card"><h2># ${esc(t)}</h2><table class="tb"><thead><tr><th>Código</th><th>Regra</th><th>Severidade</th><th>Base</th><th>Fases</th><th>Uso</th><th>Ativa</th></tr></thead><tbody>${l.map(r => `<tr data-r="${r.codigo}"><td class="mono">${esc(r.codigo)}</td><td>${esc(r.titulo)}</td><td>${master ? `<select class="in" data-k="severidade" style="max-width:150px">${['bloqueante', 'alerta', 'info'].map(s => `<option value="${s}" ${r.severidade === s ? 'selected' : ''}>${SEV_NOME[s]}</option>`).join('')}</select>` : sev(r.severidade)}</td><td class="sm">${esc(r.base_legal || '')}</td><td class="sm">${(r.fases || []).map(f => FASES[f]).join(', ')}</td><td class="sm">${r.interna ? 'interna' : 'cliente'}</td><td>${master ? `<input type="checkbox" data-k="ativa" ${r.ativa ? 'checked' : ''}>` : (r.ativa ? 'sim' : 'não')}</td></tr>`).join('')}</tbody></table></div>`).join('')}`;
     if (master) view().onchange = async e => {

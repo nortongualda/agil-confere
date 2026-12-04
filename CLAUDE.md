@@ -25,9 +25,10 @@ Site: https://nortongualda.github.io/agil-confere/
   - `js/nucleo/regras.js`: tabela de regras e motor de conferência. Roda também no Node.
   - `js/nucleo/txtnf.js`: validador e corretor do TXT da NF de entrada (layout TOTVS).
   - `js/nucleo/cadastro.js`: itens não publicados no catálogo e linhas da planilha de cadastro do Sigra. Roda também no Node.
+  - `js/nucleo/resolucao.js`: Fase 4 · Pós-registro (leitura e conferência da resolução de matéria-prima). Roda também no Node.
   - `js/leitorpdf.js` e `js/leitoria.js`: leitura de PDF; página escaneada vai para a IA pela função `confere-leitura`.
   - `js/pdf.js`: PDF para o cliente (jsPDF).
-  - `js/planilha.js`: planilha Excel para o cliente (ExcelJS, carregado sob demanda), leitura da planilha devolvida (SheetJS) e planilha de cadastro no modelo do Sigra (`gerarCadastro`).
+  - `js/planilha.js`: planilha Excel para o cliente (ExcelJS, carregado sob demanda), leitura da planilha devolvida (SheetJS), planilha de cadastro no modelo do Sigra (`gerarCadastro`) e draft da resolução de matéria-prima (`gerarResolucao`).
   - `js/vendor/`: bibliotecas copiadas (não editar).
 - **Atualização no navegador:** a cada mudança de JS ou CSS, troque o `?v=AAAAMMDDx` de **todas** as ocorrências em `index.html` (ex.: `20261127e` para `20261128a`). Sem isso o navegador usa a versão antiga. Depois de publicar, os usuários precisam de Ctrl+F5, e o GitHub Pages pode levar até 10 minutos para entregar o arquivo novo.
 
@@ -53,7 +54,8 @@ Site: https://nortongualda.github.io/agil-confere/
   - `confere_regras`;
   - `confere_acesso`;
   - `confere_cadastro_itens` (itens não publicados de cada processo: valores revisados e situação);
-  - `confere_operadores_sigra` (operadores como estão no Sigra, com o ID do Sigra e as chaves de busca: nome da invoice e código de fabricante do TOTVS).
+  - `confere_operadores_sigra` (operadores como estão no Sigra, com o ID do Sigra e as chaves de busca: nome da invoice e código de fabricante do TOTVS);
+  - `confere_importadores.modelo_resolucao` (cabeçalho, textos e logo da resolução de matéria-prima do cliente, usados no draft). Fica só no banco: o site é público.
 - **Migrações:** em `supabase/migrations/AAAAMMDD[x]_confere_*.sql`, sempre aditivas. Aplique e mantenha o arquivo no repositório.
 - **Funções:**
   - `confere-leitura` faz a leitura por IA; a chave da Anthropic fica só no segredo `ANTHROPIC_API_KEY`;
@@ -69,7 +71,8 @@ As chaves internas ficam no banco e não mudam; só os nomes mostrados mudam.
 | `pre_alerta` | Fase 1 · Pré-alerta | Invoice, packing list e BL contra o Regulamento Aduaneiro (art. 557), entre si e contra o catálogo |
 | `pre_registro` | Fase 2 · Pré-registro | TXT do TOTVS contra a invoice e o packing list finais, o catálogo e a planilha de diferimento de ICMS |
 | `flexus` | Fase 3 · Double Check Flexus | CSV de itens da DUIMP do Flexus: produto ativo, versão mais nova e NCM do catálogo. Interna, sem PDF |
-| `nf_entrada` | Fase 4 · NF de entrada | Validador próprio (`txtnf.js`), com TXT corrigido. Interna |
+| `pos_registro` | Fase 4 · Pós-registro | Resolução de matéria-prima contra o extrato da DUIMP, o relatório de itens e a planilha de ICMS; gera o draft da resolução. Validador próprio (`resolucao.js`), interna |
+| `nf_entrada` | Fase 5 · NF de entrada | Validador próprio (`txtnf.js`), com TXT corrigido. Interna |
 | `invoice_catalogo` | Fase Extra · Descrições | Só a invoice (em português): NCM, descrição e fabricante contra o catálogo |
 
 A ordem das abas e os nomes estão em `FASES`, `FASE_NUM` e `ORDEM` em `app.js`. Depois das fases vem a aba **Itens não publicados** (chave de tela `cadastro`, não é fase nem análise).
@@ -103,32 +106,18 @@ A ordem das abas e os nomes estão em `FASES`, `FASE_NUM` e `ORDEM` em `app.js`.
 - **Tratamento dentro do processo:** ocorrências e alertas de catálogo são tratados dentro da página do processo. As telas Ocorrências e Alertas saíram do menu a pedido do Norton.
 - **O que vai para o cliente:** regras internas (`INTERNAS` em `regras.js`) nunca vão para o PDF nem para a planilha. O que vai é escolhido pelo analista (`incluir_pdf`). No PDF, cada documento sai num quadro próprio (barra com o nome e o resumo de AJUSTAR/VALIDAR); quadro que passa de página reabre com "(continuação)".
 
-## Em definição: Resolução de matéria-prima (não implementado)
+## Fase 4 · Pós-registro: resolução de matéria-prima
 
-Combinado com o Norton em 04/12/2026. Não começar a implementar sem ele fechar as perguntas em aberto.
+Definida com o Norton em 04/12/2026 (`vPos`, `gravarPos`, `vAnalisePos` em `app.js`; `resolucao.js`; regras RES-01 a RES-12 em `confere_regras`, documento `resolucao`).
 
-- **Para que serve:** os itens que a planilha de validação de ICMS (planilha de diferimento) classifica como insumo (matéria-prima) precisam constar na resolução de matéria-prima que a Eletra envia. A Ágil anexa essa resolução na homologação da NF na SEFAZ.
-- **Exigências da SEFAZ:** todo item de insumo precisa estar na resolução, com o número do item da DUIMP. A ordem das linhas não importa; o número sim.
-- **Fluxo:** a Ágil registra a DUIMP e manda ao cliente o relatório de itens. A Eletra monta a resolução a partir dele (copia item, NCM e descrição na ordem do relatório) e devolve.
-- **Anexos:** relatório de itens do Sigraweb, extrato da DUIMP e resolução da Eletra, anexados pela equipe. A planilha de ICMS vem da Fase 2.
-- **Verificações pedidas pelo Norton:**
-  1. todo item com finalidade de insumo na planilha de ICMS consta na resolução. A finalidade pode vir com variação ("Estoque Insumos (Componente)", "Estoque Insumos"); o que conta é ser insumo;
-  2. nenhum item da resolução deixa de ser insumo (consumo, revenda, ativo fixo);
-  3. cada item da resolução tem o número do item da DUIMP.
-- **Draft da resolução:** o Confere gera um Excel para a Eletra preencher. Colunas: Item, NCM e Descrição preenchidos; Justificativa da Utilização, Produto Final e NCM Produto Final em branco. O título leva o número da DUIMP tirado do extrato.
-- **O que o exemplo real mostrou:**
-  - a resolução é PDF com texto, então dá para ler sem IA;
-  - parte das descrições da resolução não traz o código do item, então a ligação é pelo número do item, conferindo a NCM e a descrição;
-  - o mesmo código pode aparecer em mais de um item da DUIMP;
-  - a coluna FINALIDADE do relatório traz a aplicação da DUIMP ("Industrialização"), não insumo ou consumo;
-  - o cabeçalho da resolução traz a referência do processo e o número da DUIMP.
-- **Em aberto com o Norton:**
-  - se a fonte de "insumo" é só a planilha de ICMS, com a aplicação da DUIMP só como conferência cruzada;
-  - a ordem das linhas no draft;
-  - se o draft já vem com o texto padrão da Eletra nas três últimas colunas;
-  - o nome e o lugar da fase;
-  - se o resultado vai para a Eletra ou fica interno;
-  - a gravidade de cada verificação.
+- **Para que serve:** os itens de insumo (matéria-prima) precisam constar na resolução que a Eletra envia, cada um com o número do item da DUIMP. A Ágil anexa a resolução na homologação da NF na SEFAZ. A ordem das linhas não é exigência da SEFAZ; o número é.
+- **Fluxo:** depois do registro, a equipe anexa o relatório de itens (Sigraweb), o extrato da DUIMP e a planilha de validação do ICMS (reaproveitada da Fase 2). O Confere gera o draft da resolução para o cliente. Quando a resolução volta (PDF com texto ou Excel), a equipe anexa e roda de novo.
+- **O que vale:** a DUIMP registrada (extrato) para número, NCM e aplicação de cada item; o relatório de itens para a sequência e o código interno; a planilha de ICMS para a finalidade.
+- **Insumo:** finalidade da planilha com "INSUMO" (qualquer variação) e, na DUIMP, aplicação "Industrialização". Se as duas não concordam, RES-10 (bloqueante) e o item entra no draft para não ficar de fora; a resolução não é cobrada por esse item. Código da DUIMP fora da planilha: RES-11 (alerta).
+- **Verificações da resolução:** insumo fora (RES-01), item que não é insumo (RES-02), número trocado (RES-03, o Confere diz qual seria o certo pelo código ou pela descrição), número inexistente (RES-04), repetido (RES-05), NCM (RES-06), número da DUIMP no cabeçalho (RES-07), referência do processo (RES-08), sequência do relatório (RES-09, alerta). Relatório x extrato: RES-12 (alerta).
+- **Leitura da resolução em PDF:** item e NCM ficam na mesma linha, no meio da linha da tabela; as linhas de texto da descrição vão para o item mais próximo, e uma descrição que começa com "código - " marca o começo do item seguinte. Parte das descrições não traz o código, por isso a ligação é pelo número do item.
+- **Extrato da DUIMP:** a linha "Código do produto" traz o produto do catálogo e a denominação, que nem sempre tem o código interno. O código vem do relatório de itens ou do catálogo (produto e versão). `lerDuimpTexto` também lê a aplicação e o detalhamento do produto.
+- **Draft:** Excel no modelo do cliente (`confere_importadores.modelo_resolucao`: título, dados da empresa, destinatário, texto de abertura com {DUIMP}, fecho, assinatura e logo). Só os itens de insumo, na sequência do relatório de itens. Item, NCM e descrição preenchidos; justificativa, produto final e NCM do produto final em branco. Sem modelo, sai um cabeçalho genérico com o nome e o CNPJ do importador.
 
 ## Como mexer nas regras
 

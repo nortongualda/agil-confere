@@ -533,6 +533,16 @@
       const it = { seq, codigo: null, ncm: null, qtd: null, qtdEst: null, pesoLiq: null, moeda: null, precoUnit: null, total: null };
       const ic = B.findIndex(l => /C[óo]digo do produto\s*:/i.test(l));
       if (ic >= 0) { const v = proximaComTexto(B, ic).trim().split(/\s+-\s+/); it.codigo = v.length >= 2 ? v[1].trim() : null; it.descricao = v.slice(2).join(' - ').replace(/\s{2,}\d+\s*$/, '').trim(); }
+      // código do produto no catálogo (o número antes do primeiro " - ") e a versão, no fim da linha
+      if (ic >= 0) { const lp = proximaComTexto(B, ic).trim(); const mp = /^(\d+)\s+-\s+/.exec(lp); it.produto = mp ? mp[1] : null; const mv = /\s{2,}(\d+)\s*$/.exec(lp); it.produtoVersao = mv ? mv[1] : null; }
+      // aplicação da mercadoria (Industrialização, Consumo, Revenda...) e detalhamento do produto
+      const iap = B.findIndex(l => /Aplica[çc][ãa]o\s*:/i.test(l));
+      if (iap >= 0) it.aplicacao = colunas(proximaComTexto(B, iap))[0] || null;
+      const idt = B.findIndex(l => /Detalhamento do Produto\s*:/i.test(l));
+      if (idt >= 0) {
+        const fim = B.findIndex((l, j) => j > idt && /Descri[çc][ãa]o complementar da mercadoria\s*:|^\s*N[úu]mero de s[ée]rie|^\s*Tributos\s*$/i.test(l));
+        it.detalhamento = B.slice(idt + 1, fim > idt ? fim : idt + 12).filter(l => l.trim() && !/^Extrato da DUIMP .*Data, hora/i.test(l) && !/^\s*\d+\s*\/\s*\d+\s*$/.test(l)).map(l => l.trim()).join(' ').trim() || null;
+      }
       const inc = B.findIndex(l => /^\s*NCM\s*:/i.test(l));
       if (inc >= 0) { const v = /(\d{4})\.?(\d{2})\.?(\d{2})/.exec(proximaComTexto(B, inc)); if (v) it.ncm = v[1] + v[2] + v[3]; }
       const iu = B.findIndex(l => /Unidade estat[íi]stica\s*:/i.test(l));

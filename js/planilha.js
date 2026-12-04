@@ -136,5 +136,68 @@
     return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   }
 
-  window.ConferePlanilha = { gerar, ler, gerarCadastro, VERSAO };
+  // draft da resolução de matéria-prima no modelo do cliente (cabeçalho, logo e colunas como ele usa hoje)
+  // d = { modelo, importador: { nome, cnpj }, duimp, ref, linhas: [[item, ncm, descrição]], colunas }
+  async function gerarResolucao(d) {
+    const ExcelJS = await carregarExcelJS();
+    const cnpjFmt = c => { const x = String(c || '').replace(/\D/g, ''); return x.length === 14 ? x.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : String(c || ''); };
+    const imp = d.importador || {};
+    const m = d.modelo || {
+      titulo: 'D E C L A R A Ç Ã O', dados: [imp.nome || '', 'CNPJ: ' + cnpjFmt(imp.cnpj)],
+      destinatario: 'À: Secretaria da Fazenda do Estado do Ceará – SEFAZ:',
+      abertura: `${imp.nome || 'A empresa'} vem por meio deste informar que os itens da tabela abaixo, importados através da DUIMP nº {DUIMP}, serão utilizados como matéria-prima na sua produção.`,
+      fecho: 'Desde já agradecemos a atenção e ficamos à disposição para o esclarecimento de dúvidas.', secao: 'RELAÇÃO DE NCMs',
+      assinatura: [imp.nome || '', 'CNPJ ' + cnpjFmt(imp.cnpj)]
+    };
+    const colunas = (m.colunas && m.colunas.length === 6) ? m.colunas : d.colunas;
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Ágil Confere'; wb.created = new Date();
+    const ws = wb.addWorksheet('Resolução', { views: [{ showGridLines: false }] });
+    ws.columns = [7, 11, 62, 30, 16, 18].map(w => ({ width: w }));
+    const fonte = (tam, neg) => ({ name: 'Calibri', size: tam, bold: !!neg });
+    const fino = { style: 'thin', color: { argb: 'FF7F7F7F' } };
+    const borda = { top: fino, left: fino, bottom: fino, right: fino };
+    const cinza = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
+    const mesclar = (ref, valor, f, al) => { ws.mergeCells(ref); const c = ws.getCell(ref.split(':')[0]); c.value = valor; c.font = f; c.alignment = Object.assign({ vertical: 'middle', wrapText: true }, al || {}); return c; };
+    // logo à esquerda; título e dados da empresa à direita
+    if (m.logo && m.logo.base64) {
+      const id = wb.addImage({ base64: m.logo.base64, extension: m.logo.extensao || 'jpeg' });
+      ws.addImage(id, { tl: { col: 1.1, row: 0.2 }, ext: { width: 118, height: 116 } });
+    }
+    mesclar('D1:F1', m.titulo || 'D E C L A R A Ç Ã O', fonte(14, true));
+    ws.getRow(1).height = 22;
+    (m.dados || []).slice(0, 6).forEach((t, k) => { mesclar(`D${k + 2}:F${k + 2}`, t, fonte(8, true)); });
+    mesclar('A9:D9', m.destinatario || '', fonte(10, true));
+    mesclar('E9:F9', d.ref || '', fonte(10, true));
+    const ab = String(m.abertura || '');
+    const [antes, depois] = ab.includes('{DUIMP}') ? ab.split('{DUIMP}') : [ab + ' ', ''];
+    mesclar('A10:F11', { richText: [{ text: antes, font: fonte(10) }, { text: d.duimp || '____________________', font: fonte(10, true) }, { text: depois, font: fonte(10) }] }, fonte(10), { vertical: 'top' });
+    ws.getRow(10).height = 16; ws.getRow(11).height = 16;
+    mesclar('A12:F12', m.fecho || '', fonte(10));
+    const sec = mesclar('A14:F14', m.secao || 'RELAÇÃO DE NCMs', fonte(10, true), { horizontal: 'center' });
+    sec.fill = cinza;
+    ['A', 'B', 'C', 'D', 'E', 'F'].forEach(c => { ws.getCell(c + '14').border = borda; });
+    const cab = ws.getRow(15);
+    colunas.forEach((t, k) => { const c = cab.getCell(k + 1); c.value = t; c.font = fonte(8, true); c.fill = cinza; c.border = borda; c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; });
+    cab.height = 24;
+    d.linhas.forEach((l, k) => {
+      const row = ws.getRow(16 + k);
+      [String(l[0] || ''), String(l[1] || ''), String(l[2] || ''), '', '', ''].forEach((v, j) => {
+        const c = row.getCell(j + 1);
+        c.value = v; c.font = fonte(8); c.border = borda;
+        c.alignment = { vertical: 'middle', horizontal: j === 2 ? 'left' : 'center', wrapText: true };
+      });
+      const linhasTexto = Math.max(2, Math.ceil(String(l[2] || '').length / 72));
+      row.height = Math.min(160, 11 * linhasTexto + 8);
+    });
+    let r = 16 + d.linhas.length + 2;
+    mesclar(`A${r}:C${r}`, '___________________________________', fonte(10));
+    (m.assinatura || []).forEach((t, k) => { mesclar(`A${r + 1 + k}:C${r + 1 + k}`, t, fonte(9, true)); });
+    ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, horizontalCentered: true, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } };
+    ws.pageSetup.printTitlesRow = '15:15';
+    const buf = await wb.xlsx.writeBuffer();
+    return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+
+  window.ConferePlanilha = { gerar, ler, gerarCadastro, gerarResolucao, VERSAO };
 })();

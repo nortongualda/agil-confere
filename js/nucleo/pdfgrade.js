@@ -264,6 +264,20 @@
   function linhasLogicas(dados, tab, H) {
     const info = dados.map(l => { const a = ehAncora(l, tab); return { l, porCol: a.pc, ancora: tab.tipo === 'itens' ? a.ancora : true }; });
     if (tab.tipo !== 'itens') return info.map(x => [x]);
+    // item partido em duas linhas físicas: numa o nº do item e os pesos, na outra quantidade, preço e total
+    // (células com alinhamento vertical diferente). As duas viram um item só quando uma tem o nº e a outra não,
+    // e nenhuma coluna numérica se repete entre elas.
+    const temSeq = tab.cols.some(c => c.chave === 'seq');
+    const numCols = x => { const s = new Set(); x.porCol.forEach((ts, j) => { const ch = tab.cols[j] && tab.cols[j].chave; if (COLS_NUM.includes(ch) && ts.some(t => ehNumero(t.t))) s.add(ch); }); return s; };
+    if (temSeq) {
+      let ant = null;
+      info.forEach(x => {
+        if (!x.ancora) return;
+        const n = numCols(x);
+        if (ant && ant.n.has('seq') !== n.has('seq') && [...n].every(c => !ant.n.has(c))) { x.ancora = false; n.forEach(c => ant.n.add(c)); return; }
+        ant = { x, n };
+      });
+    }
     // réguas horizontais atravessando a tabela: cada faixa é uma linha lógica
     const larg = tab.cols[tab.cols.length - 1].x1 - tab.cols[0].x0;
     const hs = (H || []).filter(h => h.x1 - h.x0 >= 0.6 * larg && h.y > tab.y1 - 1).map(h => h.y).sort((a, b) => a - b);
